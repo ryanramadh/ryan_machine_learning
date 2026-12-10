@@ -1,0 +1,4 @@
+model,accuracy,precision,recall,f1_score,roc_auc
+Baseline Naif (mayoritas),0.679,0.0,0.0,0.0,0.5
+Logistic Regression,0.811,0.769,0.588,0.667,0.861
+Random Forest,0.83,0.722,0.765,0.743,0.92
