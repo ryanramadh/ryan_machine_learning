@@ -131,7 +131,8 @@ def main():
 
     write_json("summary.json", summary())
     write_json("trends.json", trends())
-    write_json("kmeans.json", kmeans(k=3))
+    for cluster_count in range(2, 9):
+        write_json(f"kmeans-{cluster_count}.json", kmeans(k=cluster_count))
     write_json("anomaly.json", anomaly(contamination=0.08))
     write_json("tfidf.json", tfidf(top_n=20))
     write_json("model.json", model_api())

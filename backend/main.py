@@ -320,7 +320,7 @@ def trends(unit: Optional[str] = None):
 
 
 @app.post("/api/kmeans")
-def kmeans(k: int = 3, unit: Optional[str] = None):
+def kmeans(k: int = Query(3, ge=2, le=8), unit: Optional[str] = None):
     df = clean_df(load_default())
     if unit:
         df = df[df["unit_code"].astype(str) == unit]
@@ -331,12 +331,20 @@ def kmeans(k: int = 3, unit: Optional[str] = None):
     model = KMeans(n_clusters=k, random_state=42, n_init=10)
     labels = model.fit_predict(X)
     rng = np.random.default_rng(42)
-    centers = [(20 + (i % 3) * 30, 25 + (i // 3) * 45) for i in range(k)]
+    columns = int(np.ceil(np.sqrt(k)))
+    rows_count = int(np.ceil(k / columns))
+    centers = [
+        (
+            15 + (i % columns) * (70 / max(columns - 1, 1)),
+            15 + (i // columns) * (70 / max(rows_count - 1, 1)),
+        )
+        for i in range(k)
+    ]
     points = []
     for i, row in df.reset_index(drop=True).iterrows():
         cx, cy = centers[int(labels[i])]
         points.append({"unit": str(row.get("unit_code", "")), "periode": str(row.get("periode"))[:10], "cluster": int(labels[i]), "usage": safe_float(row.get("total_pakai")), "damage": safe_float(row.get("n_kerusakan")), "plot_x": safe_float(cx + rng.normal(0, 6)), "plot_y": safe_float(cy + rng.normal(0, 6))})
-    sizes = pd.Series(labels).value_counts().sort_index().tolist()
+    sizes = np.bincount(labels, minlength=k).tolist()
     return {"features": features, "points": points, "sizes": sizes, "inertia": safe_float(model.inertia_), "k": k}
 
 
