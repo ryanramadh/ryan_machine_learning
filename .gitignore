@@ -6,3 +6,6 @@ venv/
 server.pid
 server.log
 .vscode/
+data/
+*.csv
+!demo_dataset.csv

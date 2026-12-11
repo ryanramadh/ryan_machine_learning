@@ -26,8 +26,8 @@ DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 # Prefer the writable data directory, but keep the repository's bundled CSV as
 # a first-run fallback. This makes the portal usable immediately after clone.
-DATA_PATH = DATA_DIR / "dataset_final_lengkap.csv"
-DEFAULT_DATA_PATH = ROOT / "dataset_final_lengkap.csv"
+DATA_PATH = DATA_DIR / "demo_dataset.csv"
+DEFAULT_DATA_PATH = ROOT / "demo_dataset.csv"
 
 app = FastAPI(title="ML Maintenance Portal", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -70,8 +70,17 @@ def clean_df(df: pd.DataFrame):
         df["n_kerusakan_bulan_depan"] = df.groupby("unit_code")["n_kerusakan"].shift(-1)
     if "target_breakdown_next_month" not in df and "n_kerusakan_bulan_depan" in df:
         df["target_breakdown_next_month"] = (pd.to_numeric(df["n_kerusakan_bulan_depan"], errors="coerce").fillna(0) > 0).astype(int)
-    for col in df.select_dtypes(include=["number"]):
-        df.loc[:, col] = pd.to_numeric(df[col], errors="coerce")
+    numeric_columns = {
+        "tahun", "bulan", "is_synthetic", "is_imputed", "is_anomaly",
+        "total_pakai", "rata2_pakai_harian", "std_pakai_harian",
+        "n_hari_tercatat", "n_hari_off", "total_ritase", "total_tonase",
+        "pct_hari_off", "n_kerusakan", "n_kerusakan_bulan_depan",
+        "riwayat_kerusakan_3bln", "target_breakdown_next_month",
+        "anomaly_score",
+    }
+    for col in df.columns:
+        if col in numeric_columns or col in df.select_dtypes(include=["number"]):
+            df[col] = pd.to_numeric(df[col], errors="coerce")
     # Impute only analytical numeric fields; keep text blanks empty so they do
     # not create artificial TF-IDF terms.
     impute_zero = {"n_kerusakan", "n_kerusakan_bulan_depan", "target_breakdown_next_month"}

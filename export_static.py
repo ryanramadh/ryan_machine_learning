@@ -26,6 +26,10 @@ def write_json(name, payload):
 
 
 def main():
+    bundled_csv = ROOT / "demo_dataset.csv"
+    if bundled_csv.exists():
+        shutil.copyfile(bundled_csv, ROOT / "static" / "demo_dataset.csv")
+
     write_json("summary.json", summary())
     write_json("trends.json", trends())
     write_json("kmeans.json", kmeans(k=3))
@@ -41,10 +45,6 @@ def main():
     requests_path = ROOT / "data" / "requests.json"
     requests = json.loads(requests_path.read_text(encoding="utf-8")) if requests_path.exists() else []
     write_json("requests.json", {"requests": requests if isinstance(requests, list) else []})
-
-    bundled_csv = ROOT / "dataset_final_lengkap.csv"
-    if bundled_csv.exists():
-        shutil.copyfile(bundled_csv, ROOT / "static" / "dataset_final_lengkap.csv")
 
 
 if __name__ == "__main__":
