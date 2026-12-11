@@ -1,0 +1,271 @@
+// static/app.js
+import React, { useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Activity, AlertTriangle, BarChart3, Database, Layers3, Upload, BrainCircuit, Download, Search, Menu, Gauge, ChevronDown, MessageSquare, ShieldCheck, UserRound, Send, Bell, ArrowRight, CheckCircle2, Clock3, BookOpen, FileText, ExternalLink } from "lucide-react";
+var plotlyNewPlot = Plotly.newPlot.bind(Plotly);
+Plotly.newPlot = (id, ...args) => document.getElementById(id) ? plotlyNewPlot(id, ...args) : Promise.resolve();
+var STATIC_MODE = window.location.hostname.endsWith("github.io") || new URLSearchParams(window.location.search).has("pages");
+var api = async (path, options = {}) => {
+  if (STATIC_MODE) {
+    const cleanPath = path.split("?")[0];
+    const staticFiles = { "/api/summary": "summary.json", "/api/trends": "trends.json", "/api/kmeans": "kmeans.json", "/api/anomaly": "anomaly.json", "/api/tfidf": "tfidf.json", "/api/model": "model.json", "/api/data": "data.json", "/api/requests": "requests.json" };
+    if (cleanPath === "/" || cleanPath === "/report.json") {
+      const r2 = await fetch(cleanPath === "/" ? "./index.html" : "./report.json");
+      if (!r2.ok) throw new Error("Resource unavailable");
+      return r2.text();
+    }
+    if (cleanPath === "/api/requests") {
+      const key = "pagesRequests";
+      const browserRequests = JSON.parse(localStorage.getItem(key) || "[]");
+      if ((options.method || "GET") === "POST") {
+        const payload = JSON.parse(options.body || "{}");
+        const request = { id: browserRequests.length ? Math.max(...browserRequests.map((r3) => Number(r3.id) || 0)) + 1 : 1, title: payload.title, description: payload.description, requester: payload.requester || "User", unit: payload.unit || "-", status: "New", created_at: (/* @__PURE__ */ new Date()).toISOString() };
+        browserRequests.unshift(request);
+        localStorage.setItem(key, JSON.stringify(browserRequests));
+        return request;
+      }
+      const r2 = await fetch("./static-data/requests.json");
+      const base = r2.ok ? (await r2.json()).requests || [] : [];
+      return { requests: [...browserRequests, ...base] };
+    }
+    if (cleanPath.startsWith("/api/requests/") && cleanPath.endsWith("/status")) {
+      const id = Number(cleanPath.split("/")[3]);
+      const payload = JSON.parse(options.body || "{}");
+      const key = "pagesRequests";
+      const requests = JSON.parse(localStorage.getItem(key) || "[]");
+      const request = requests.find((r2) => r2.id === id);
+      if (!request) throw new Error("Request not found");
+      request.status = payload.status;
+      localStorage.setItem(key, JSON.stringify(requests));
+      return request;
+    }
+    if (cleanPath === "/api/upload") throw new Error("CSV upload is available in the FastAPI server version");
+    const file = staticFiles[cleanPath];
+    if (file) {
+      const r2 = await fetch(`./static-data/${file}`);
+      if (!r2.ok) throw new Error("Static data unavailable");
+      return r2.json();
+    }
+    throw new Error("Static action unavailable");
+  }
+  const r = await fetch(path, options);
+  if (!r.ok) throw new Error((await r.json()).detail || "An error occurred");
+  return r.json();
+};
+function Side({ page, setPage, role }) {
+  const items = [["dashboard", "Overview", Activity], ...role === "admin" ? [["data", "Data", Database]] : [], ["cluster", "K-Means", Layers3], ["anomaly", "Anomalies", AlertTriangle], ["tfidf", "TF-IDF", BarChart3], ["model", "Modeling", BrainCircuit], ["report", "Report", BookOpen], ["requests", role === "admin" ? "Incoming requests" : "Requests", MessageSquare]];
+  return /* @__PURE__ */ React.createElement("aside", { className: "sidebar" }, /* @__PURE__ */ React.createElement("div", { className: "brand" }, /* @__PURE__ */ React.createElement("div", { className: "brand-mark" }, /* @__PURE__ */ React.createElement(Gauge, { size: 20 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "MechE x AI"), /* @__PURE__ */ React.createElement("span", null, "Practical AI Literacy"))), /* @__PURE__ */ React.createElement("div", { className: "lab-badge" }, "R&D / INDUSTRIAL DIAGNOSTICS"), /* @__PURE__ */ React.createElement("nav", null, items.map(([id, label, Icon]) => /* @__PURE__ */ React.createElement("button", { key: id, className: page === id ? "active" : "", onClick: () => setPage(id) }, /* @__PURE__ */ React.createElement(Icon, { size: 18 }), /* @__PURE__ */ React.createElement("span", null, label)))), /* @__PURE__ */ React.createElement("div", { className: "sidebar-foot" }, /* @__PURE__ */ React.createElement("span", { className: "status-dot" }), " System active"));
+}
+function Header({ unit, setUnit, units, role, setRole }) {
+  return /* @__PURE__ */ React.createElement("header", { className: "topbar" }, /* @__PURE__ */ React.createElement("button", { className: "menu" }, /* @__PURE__ */ React.createElement(Menu, { size: 20 })), /* @__PURE__ */ React.createElement("div", { className: "breadcrumb" }, "Analytics ", /* @__PURE__ */ React.createElement("span", null, "/"), " Dashboard"), /* @__PURE__ */ React.createElement("div", { className: "filters" }, /* @__PURE__ */ React.createElement("div", { className: "role-switch", "aria-label": "Role selection" }, /* @__PURE__ */ React.createElement("button", { className: role === "user" ? "active" : "", onClick: () => setRole("user") }, /* @__PURE__ */ React.createElement(UserRound, { size: 14 }), " User"), /* @__PURE__ */ React.createElement("button", { className: role === "admin" ? "active" : "", onClick: () => setRole("admin") }, /* @__PURE__ */ React.createElement(ShieldCheck, { size: 14 }), " Admin")), /* @__PURE__ */ React.createElement("div", { className: "search" }, /* @__PURE__ */ React.createElement(Search, { size: 16 }), /* @__PURE__ */ React.createElement("input", { placeholder: "Search unit...", onChange: (e) => setUnit(e.target.value || "") })), /* @__PURE__ */ React.createElement("label", { className: "select" }, /* @__PURE__ */ React.createElement(ChevronDown, { size: 14 }), /* @__PURE__ */ React.createElement("select", { value: unit, onChange: (e) => setUnit(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "" }, "All units"), units.map((u) => /* @__PURE__ */ React.createElement("option", { key: u }, u))))));
+}
+function Metric({ label, value, sub, icon: Icon, color }) {
+  return /* @__PURE__ */ React.createElement("div", { className: "metric" }, /* @__PURE__ */ React.createElement("div", { className: `metric-icon ${color}` }, /* @__PURE__ */ React.createElement(Icon, { size: 19 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, label), /* @__PURE__ */ React.createElement("strong", null, value), /* @__PURE__ */ React.createElement("small", null, sub)));
+}
+function Card({ title, action, children, className = "" }) {
+  return /* @__PURE__ */ React.createElement("section", { className: `card ${className}` }, /* @__PURE__ */ React.createElement("div", { className: "card-head" }, /* @__PURE__ */ React.createElement("h3", null, title), action), children);
+}
+function TestingNotes() {
+  const notes = [
+    ["Data validation", "Ensures the dataset has a valid structure, period, unit, and numeric values.", "The row and unit counts show how much data the system successfully loaded.", Database, "blue"],
+    ["K-Means test", "Groups units by usage patterns and breakdown counts. The K value can be changed in the K-Means menu.", "Clusters help distinguish units with similar operating characteristics.", Layers3, "purple"],
+    ["Anomaly test", "Isolation Forest identifies data patterns that differ from normal behavior.", "A higher anomaly score means the record requires closer inspection.", AlertTriangle, "red"],
+    ["TF-IDF test", "Measures words or phrases that best represent breakdown descriptions.", "The longest TF-IDF bar represents the most dominant breakdown term.", BarChart3, "orange"],
+    ["Model test", "Compares Random Forest and Logistic Regression to predict next-month breakdowns.", "Accuracy, precision, recall, F1-score, and ROC-AUC evaluate model performance.", BrainCircuit, "blue"]
+  ];
+  return /* @__PURE__ */ React.createElement(Card, { title: "Test notes", className: "testing-card" }, /* @__PURE__ */ React.createElement("p", { className: "testing-intro" }, "This section explains the purpose of each analysis and how to read the results."), /* @__PURE__ */ React.createElement("div", { className: "testing-grid" }, notes.map(([title, method, meaning, Icon, color]) => /* @__PURE__ */ React.createElement("article", { className: "testing-note", key: title }, /* @__PURE__ */ React.createElement("div", { className: `metric-icon ${color}` }, /* @__PURE__ */ React.createElement(Icon, { size: 18 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h4", null, title), /* @__PURE__ */ React.createElement("p", null, method), /* @__PURE__ */ React.createElement("small", null, /* @__PURE__ */ React.createElement("b", null, "Interpretation:"), " ", meaning))))));
+}
+function MatrixCard({ title, matrix, reference }) {
+  if (!matrix) return null;
+  const rows = [["TN", matrix[0][0], "Actual normal, predicted normal"], ["FP", matrix[0][1], "Actual normal, predicted positive"], ["FN", matrix[1][0], "Actual positive, predicted normal"], ["TP", matrix[1][1], "Actual positive, predicted positive"]];
+  return /* @__PURE__ */ React.createElement(Card, { title }, /* @__PURE__ */ React.createElement("div", { className: "table-wrap" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Component"), /* @__PURE__ */ React.createElement("th", null, "Value"), /* @__PURE__ */ React.createElement("th", null, "Meaning"))), /* @__PURE__ */ React.createElement("tbody", null, rows.map(([kind, value, meaning]) => /* @__PURE__ */ React.createElement("tr", { key: kind }, /* @__PURE__ */ React.createElement("th", null, kind), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("b", null, value)), /* @__PURE__ */ React.createElement("td", null, meaning)))))), /* @__PURE__ */ React.createElement("small", { className: "matrix-reference" }, reference));
+}
+function Dashboard({ unit, setUnit, units, role, setPage }) {
+  const [summary, setSummary] = useState(null);
+  const [trends, setTrends] = useState(null);
+  const [model, setModel] = useState(null);
+  const [anomalyData, setAnomalyData] = useState(null);
+  const [requests, setRequests] = useState([]);
+  useEffect(() => {
+    api("/api/summary").then(setSummary);
+    api("/api/trends" + (unit ? `?unit=${encodeURIComponent(unit)}` : "")).then(setTrends);
+    api("/api/model", { method: "POST" }).then(setModel).catch(() => {
+    });
+    api("/api/anomaly", { method: "POST" }).then(setAnomalyData).catch(() => {
+    });
+    api("/api/requests").then((data) => setRequests(data.requests)).catch(() => {
+    });
+  }, [unit]);
+  useEffect(() => {
+    if (trends?.labels?.length) Plotly.newPlot("trendChart", [{ x: trends.labels, y: trends.usage, type: "scatter", mode: "lines+markers", line: { color: "#ff6b35", width: 3 }, fill: "tozeroy", fillcolor: "rgba(255,107,53,.08)" }, { x: trends.labels, y: trends.damage, type: "bar", yaxis: "y2", marker: { color: "#2457d6", opacity: 0.75 } }], { margin: { l: 42, r: 42, t: 12, b: 38 }, paper_bgcolor: "transparent", plot_bgcolor: "transparent", legend: { orientation: "h", y: 1.12 }, bargap: 0.3, xaxis: { gridcolor: "#edf0f5" }, yaxis: { title: "Usage", gridcolor: "#edf0f5" }, yaxis2: { title: "Breakdowns", overlaying: "y", side: "right", showgrid: false }, font: { family: "DM Sans" } }, { responsive: true, displayModeBar: false });
+  }, [trends]);
+  if (!summary) return /* @__PURE__ */ React.createElement("div", { className: "loading" }, "Loading dashboard...");
+  const openRequests = requests.filter((r) => r.status !== "Completed").length;
+  const anomalyRate = summary.rows ? Math.round(summary.anomaly_rows / summary.rows * 100) : 0;
+  const breakdownRate = Math.round((summary.breakdown_rate || 0) * 100);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "page-title dashboard-hero" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "OPERATIONS & MAINTENANCE"), /* @__PURE__ */ React.createElement("h1", null, "Unit performance summary"), /* @__PURE__ */ React.createElement("p", null, "Data validation, anomaly detection, and maintenance decisions in one workflow.")), /* @__PURE__ */ React.createElement("div", { className: "hero-actions" }, /* @__PURE__ */ React.createElement("button", { className: "btn secondary", onClick: () => setPage("requests") }, /* @__PURE__ */ React.createElement(Bell, { size: 16 }), " Requests ", openRequests > 0 && /* @__PURE__ */ React.createElement("b", { className: "action-badge" }, openRequests)), role === "admin" && /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: () => setPage("data") }, /* @__PURE__ */ React.createElement(Database, { size: 16 }), " Manage data"))), /* @__PURE__ */ React.createElement("div", { className: "workflow-strip" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "01"), /* @__PURE__ */ React.createElement("b", null, "Data validated"), /* @__PURE__ */ React.createElement("small", null, summary.rows, " rows ready for analysis")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "02"), /* @__PURE__ */ React.createElement("b", null, "Anomalies detected"), /* @__PURE__ */ React.createElement("small", null, summary.anomaly_rows, " signals to review")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "03"), /* @__PURE__ */ React.createElement("b", null, "Models evaluated"), /* @__PURE__ */ React.createElement("small", null, model?.metrics ? "2 models completed" : "Awaiting results")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "04"), /* @__PURE__ */ React.createElement("b", null, "Actions tracked"), /* @__PURE__ */ React.createElement("small", null, openRequests, " open requests"))), /* @__PURE__ */ React.createElement("div", { className: "metrics" }, /* @__PURE__ */ React.createElement(Metric, { label: "Total data rows", value: summary.rows.toLocaleString("en-US"), sub: `${summary.units} registered units`, icon: Database, color: "blue" }), /* @__PURE__ */ React.createElement(Metric, { label: "Periods recorded", value: summary.periods, sub: "months/periods", icon: Activity, color: "orange" }), /* @__PURE__ */ React.createElement(Metric, { label: "Breakdowns recorded", value: summary.breakdown_rows, sub: "rows with breakdowns", icon: AlertTriangle, color: "red" }), /* @__PURE__ */ React.createElement(Metric, { label: "Anomalies detected", value: summary.anomaly_rows, sub: "based on current data", icon: Layers3, color: "purple" })), /* @__PURE__ */ React.createElement("div", { className: "dashboard-grid" }, /* @__PURE__ */ React.createElement(Card, { title: "Usage and breakdowns", className: "trend-card" }, /* @__PURE__ */ React.createElement("div", { id: "trendChart", style: { height: 330 } })), /* @__PURE__ */ React.createElement(Card, { title: "Operational signals", className: "signals-card" }, /* @__PURE__ */ React.createElement("div", { className: "signal-list" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", { className: "signal-icon red" }, /* @__PURE__ */ React.createElement(AlertTriangle, { size: 16 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "Breakdown risk"), /* @__PURE__ */ React.createElement("small", null, breakdownRate, "% of rows have a breakdown target")), /* @__PURE__ */ React.createElement("strong", null, breakdownRate, "%")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", { className: "signal-icon purple" }, /* @__PURE__ */ React.createElement(Layers3, { size: 16 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "Anomaly ratio"), /* @__PURE__ */ React.createElement("small", null, anomalyRate, "% of the current dataset")), /* @__PURE__ */ React.createElement("strong", null, anomalyRate, "%")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", { className: "signal-icon blue" }, /* @__PURE__ */ React.createElement(CheckCircle2, { size: 16 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "Data integrity"), /* @__PURE__ */ React.createElement("small", null, summary.imputed_rows, " rows contain imputed values")), /* @__PURE__ */ React.createElement("strong", null, summary.imputed_rows === 0 ? "OK" : "Perlu cek"))))), /* @__PURE__ */ React.createElement("div", { className: "dashboard-grid lower-grid" }, /* @__PURE__ */ React.createElement("div", { className: "info-grid" }, /* @__PURE__ */ React.createElement(MatrixCard, { title: "Confusion matrix \u2014 Random Forest", matrix: model?.metrics?.["Random Forest"]?.confusion_matrix, reference: "Reference: next-month breakdown target label." }), /* @__PURE__ */ React.createElement(MatrixCard, { title: "Confusion matrix \u2014 Isolation Forest", matrix: anomalyData?.confusion_matrix, reference: anomalyData?.matrix_reference || "Reference: is_anomaly label in the dataset." })), /* @__PURE__ */ React.createElement(Card, { title: "Request activity", className: "activity-card" }, /* @__PURE__ */ React.createElement("div", { className: "activity-list" }, requests.slice(0, 3).length ? requests.slice(0, 3).map((r) => /* @__PURE__ */ React.createElement("button", { key: r.id, onClick: () => setPage("requests") }, /* @__PURE__ */ React.createElement("span", { className: `activity-dot ${r.status === "Completed" ? "done" : r.status === "In progress" ? "process" : "new"}` }, r.status === "Completed" ? /* @__PURE__ */ React.createElement(CheckCircle2, { size: 14 }) : /* @__PURE__ */ React.createElement(Clock3, { size: 14 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, r.title), /* @__PURE__ */ React.createElement("small", null, "#", r.id, " \xB7 ", r.requester, " \xB7 ", r.status)), /* @__PURE__ */ React.createElement(ArrowRight, { size: 15 }))) : /* @__PURE__ */ React.createElement("div", { className: "empty-state" }, "No request activity yet.")))), /* @__PURE__ */ React.createElement(TestingNotes, null));
+}
+function RequestsPage({ unit, role }) {
+  const [requests, setRequests] = useState([]);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [requester, setRequester] = useState("");
+  const [msg, setMsg] = useState("");
+  const load = () => api("/api/requests").then((data) => setRequests(data.requests)).catch((e) => setMsg(e.message));
+  useEffect(() => {
+    load();
+  }, []);
+  const submit = async () => {
+    if (!title.trim() || !description.trim()) {
+      setMsg("Title and description are required");
+      return;
+    }
+    try {
+      await api("/api/requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, description, requester, unit }) });
+      setTitle("");
+      setDescription("");
+      setRequester("");
+      setMsg("Request submitted successfully");
+      load();
+    } catch (e) {
+      setMsg(e.message);
+    }
+  };
+  const updateStatus = async (id, status) => {
+    try {
+      await api(`/api/requests/${id}/status`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+      load();
+    } catch (e) {
+      setMsg(e.message);
+    }
+  };
+  const statusLabel = (status) => status === "New" ? "new" : status === "In progress" ? "process" : "done";
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "page-title" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, role === "admin" ? "ADMIN / WORKFLOW" : "USER / REQUESTS"), /* @__PURE__ */ React.createElement("h1", null, role === "admin" ? "Manage requests" : "Submit a request"))), role === "user" && /* @__PURE__ */ React.createElement(Card, { title: "Request form" }, /* @__PURE__ */ React.createElement("div", { className: "request-form" }, /* @__PURE__ */ React.createElement("label", null, "Requester name", /* @__PURE__ */ React.createElement("input", { value: requester, onChange: (e) => setRequester(e.target.value), placeholder: "Your name" })), /* @__PURE__ */ React.createElement("label", null, "Related unit", /* @__PURE__ */ React.createElement("select", { value: unit, disabled: true }, /* @__PURE__ */ React.createElement("option", null, unit || "All units"))), /* @__PURE__ */ React.createElement("label", null, "Request title", /* @__PURE__ */ React.createElement("input", { value: title, onChange: (e) => setTitle(e.target.value), placeholder: "Example: Inspect unit ALAT-001" })), /* @__PURE__ */ React.createElement("label", { className: "request-description" }, "Description", /* @__PURE__ */ React.createElement("textarea", { value: description, onChange: (e) => setDescription(e.target.value), placeholder: "Describe the need or issue clearly", rows: "5" })), /* @__PURE__ */ React.createElement("button", { className: "btn primary request-submit", onClick: submit }, /* @__PURE__ */ React.createElement(Send, { size: 16 }), " Submit request")), msg && /* @__PURE__ */ React.createElement("div", { className: "notice" }, msg)), /* @__PURE__ */ React.createElement(Card, { title: role === "admin" ? "Incoming requests" : "Request history" }, /* @__PURE__ */ React.createElement("div", { className: "table-wrap" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "ID"), /* @__PURE__ */ React.createElement("th", null, "Title"), /* @__PURE__ */ React.createElement("th", null, "Requester"), /* @__PURE__ */ React.createElement("th", null, "Unit"), /* @__PURE__ */ React.createElement("th", null, "Status"), role === "admin" && /* @__PURE__ */ React.createElement("th", null, "Action"))), /* @__PURE__ */ React.createElement("tbody", null, requests.map((r) => /* @__PURE__ */ React.createElement("tr", { key: r.id }, /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("b", null, "#", r.id)), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("b", null, r.title), /* @__PURE__ */ React.createElement("small", { className: "request-description-cell" }, r.description)), /* @__PURE__ */ React.createElement("td", null, r.requester), /* @__PURE__ */ React.createElement("td", null, r.unit), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("span", { className: `status-pill ${statusLabel(r.status)}` }, r.status)), role === "admin" && /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("select", { className: "status-select", value: r.status, onChange: (e) => updateStatus(r.id, e.target.value) }, /* @__PURE__ */ React.createElement("option", null, "New"), /* @__PURE__ */ React.createElement("option", null, "In progress"), /* @__PURE__ */ React.createElement("option", null, "Completed")))))))), !requests.length && /* @__PURE__ */ React.createElement("div", { className: "empty-state" }, "No requests yet.")));
+}
+function ReportPage() {
+  const [report, setReport] = useState(null);
+  const [active, setActive] = useState(0);
+  useEffect(() => {
+    fetch(STATIC_MODE ? "./report.json" : "/report.json").then((r) => r.ok ? r.json() : null).then(setReport).catch(() => setReport(null));
+  }, []);
+  if (!report) return /* @__PURE__ */ React.createElement("div", { className: "loading" }, "Loading report...");
+  const sectionIcons = { context: Database, method: Activity, model: BrainCircuit, interpretation: BarChart3, validation: ShieldCheck };
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "page-title report-hero" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "ANALYTICAL REPORT"), /* @__PURE__ */ React.createElement("h1", null, report.title), /* @__PURE__ */ React.createElement("p", null, report.subtitle))), /* @__PURE__ */ React.createElement(Card, { title: "Executive summary", className: "report-abstract" }, /* @__PURE__ */ React.createElement("p", null, report.abstract)), /* @__PURE__ */ React.createElement("div", { className: "report-layout" }, /* @__PURE__ */ React.createElement("nav", { className: "report-tabs", "aria-label": "Report sections" }, report.sections.map((section, i) => {
+    const Icon = sectionIcons[section.icon] || FileText;
+    return /* @__PURE__ */ React.createElement("button", { key: section.title, className: active === i ? "active" : "", onClick: () => setActive(i) }, /* @__PURE__ */ React.createElement(Icon, { size: 16 }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("small", null, section.eyebrow), /* @__PURE__ */ React.createElement("b", null, section.title)));
+  })), /* @__PURE__ */ React.createElement(Card, { title: report.sections[active].title, className: "report-content" }, /* @__PURE__ */ React.createElement("div", { className: "report-section" }, /* @__PURE__ */ React.createElement("span", null, report.sections[active].eyebrow), report.sections[active].paragraphs.map((paragraph, i) => /* @__PURE__ */ React.createElement("p", { key: i }, paragraph))))));
+}
+function DataPage({ unit }) {
+  const [rows, setRows] = useState([]);
+  const [file, setFile] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = () => api("/api/data?limit=100" + (unit ? `&unit=${encodeURIComponent(unit)}` : "")).then(setRows);
+  useEffect(() => {
+    load();
+  }, [unit]);
+  const upload = async () => {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const r = await api("/api/upload", { method: "POST", body: fd });
+      setMsg(`${r.rows} rows loaded successfully`);
+      load();
+    } catch (e) {
+      setMsg(e.message);
+    }
+  };
+  const cols = rows[0] ? Object.keys(rows[0]) : [];
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "page-title" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "DATA MANAGEMENT"), /* @__PURE__ */ React.createElement("h1", null, "Dataset and preview")), /* @__PURE__ */ React.createElement("div", { className: "actions" }, /* @__PURE__ */ React.createElement("a", { className: "btn secondary", href: STATIC_MODE ? "./dataset_final_lengkap.csv" : "/api/export" }, /* @__PURE__ */ React.createElement(Download, { size: 16 }), " Export"))), /* @__PURE__ */ React.createElement(Card, { title: "Upload CSV dataset" }, /* @__PURE__ */ React.createElement("div", { className: "upload-row" }, /* @__PURE__ */ React.createElement("label", { className: "drop" }, /* @__PURE__ */ React.createElement(Upload, { size: 22 }), /* @__PURE__ */ React.createElement("span", null, "Select CSV file"), /* @__PURE__ */ React.createElement("input", { type: "file", accept: ".csv", disabled: STATIC_MODE, onChange: (e) => setFile(e.target.files[0]) })), /* @__PURE__ */ React.createElement("b", null, STATIC_MODE ? "CSV upload is available on the FastAPI server" : file?.name || "No file selected"), /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: upload, disabled: STATIC_MODE || !file }, "Upload")), msg && /* @__PURE__ */ React.createElement("div", { className: "notice" }, msg)), /* @__PURE__ */ React.createElement(Card, { title: "Data preview", className: "table-card" }, /* @__PURE__ */ React.createElement("div", { className: "table-wrap" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, cols.slice(0, 10).map((c) => /* @__PURE__ */ React.createElement("th", { key: c }, c)))), /* @__PURE__ */ React.createElement("tbody", null, rows.slice(0, 30).map((r, i) => /* @__PURE__ */ React.createElement("tr", { key: i }, cols.slice(0, 10).map((c) => /* @__PURE__ */ React.createElement("td", { key: c }, String(r[c] ?? "").slice(0, 38))))))))));
+}
+function AnomalyPage({ unit }) {
+  const [cont, setCont] = useState(0.08);
+  const [data, setData] = useState(null);
+  const run = () => api(`/api/anomaly?contamination=${cont}${unit ? `&unit=${encodeURIComponent(unit)}` : ""}`, { method: "POST" }).then(setData);
+  useEffect(() => {
+    run();
+  }, [unit]);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "page-title" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "DEVIATION DETECTION"), /* @__PURE__ */ React.createElement("h1", null, "Anomaly analysis")), /* @__PURE__ */ React.createElement("div", { className: "actions" }, /* @__PURE__ */ React.createElement("label", { className: "number" }, "Contamination ", /* @__PURE__ */ React.createElement("input", { type: "number", min: "0.01", max: "0.5", step: "0.01", value: cont, onChange: (e) => setCont(+e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: run }, "Run again"))), /* @__PURE__ */ React.createElement("div", { className: "metrics" }, /* @__PURE__ */ React.createElement(Metric, { label: "Anomalies found", value: data?.count ?? 0, sub: "Isolation Forest", icon: AlertTriangle, color: "red" })), /* @__PURE__ */ React.createElement(Card, { title: "Anomaly list" }, /* @__PURE__ */ React.createElement("div", { className: "table-wrap" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Unit"), /* @__PURE__ */ React.createElement("th", null, "Period"), /* @__PURE__ */ React.createElement("th", null, "Usage"), /* @__PURE__ */ React.createElement("th", null, "Breakdowns"), /* @__PURE__ */ React.createElement("th", null, "Anomaly score"))), /* @__PURE__ */ React.createElement("tbody", null, data?.rows?.map((r, i) => /* @__PURE__ */ React.createElement("tr", { key: i }, /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("b", null, r.unit)), /* @__PURE__ */ React.createElement("td", null, r.periode), /* @__PURE__ */ React.createElement("td", null, r.usage), /* @__PURE__ */ React.createElement("td", null, r.damage), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("span", { className: "score" }, r.score.toFixed(4))))))))));
+}
+function TfidfPage() {
+  const [data, setData] = useState(null);
+  const [limit, setLimit] = useState(12);
+  const run = () => api("/api/tfidf?top_n=20", { method: "POST" }).then(setData);
+  useEffect(() => {
+    run();
+  }, []);
+  useEffect(() => {
+    if (!data?.terms?.length) return;
+    const terms = data.terms.slice(0, limit).slice().reverse();
+    const labels = terms.map((x, i) => `${terms.length - i}. ${x.term}`);
+    const scores = terms.map((x) => x.score);
+    Plotly.newPlot("tfidfChart", [{
+      x: scores,
+      y: labels,
+      type: "bar",
+      orientation: "h",
+      text: scores.map((x) => x.toFixed(3)),
+      textposition: "outside",
+      cliponaxis: false,
+      hovertemplate: "<b>%{y}</b><br>TF-IDF weight: %{x:.4f}<extra></extra>",
+      marker: { color: scores.map((_, i) => ["#19a7b5", "#2457d6", "#527cf0"][i % 3]), line: { width: 0 } }
+    }], {
+      margin: { l: window.innerWidth < 600 ? 150 : 190, r: 55, t: 18, b: 48 },
+      paper_bgcolor: "transparent",
+      plot_bgcolor: "transparent",
+      yaxis: { autorange: true, automargin: true, showgrid: false, tickfont: { size: window.innerWidth < 600 ? 10 : 12, family: "DM Sans" }, color: "#27364d" },
+      xaxis: { title: { text: "Higher weight means a more dominant term", font: { size: 11, color: "#758093" } }, rangemode: "tozero", gridcolor: "#edf0f5", zerolinecolor: "#d8e0ea", tickformat: ".2f" },
+      font: { family: "DM Sans" },
+      bargap: 0.32
+    }, { responsive: true, displayModeBar: false, scrollZoom: false });
+  }, [data, limit]);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "page-title" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "NLP ANALYTICS"), /* @__PURE__ */ React.createElement("h1", null, "TF-IDF breakdown descriptions")), /* @__PURE__ */ React.createElement("div", { className: "actions" }, /* @__PURE__ */ React.createElement("label", { className: "number" }, "Term count ", /* @__PURE__ */ React.createElement("select", { value: limit, onChange: (e) => setLimit(+e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "8" }, "8"), /* @__PURE__ */ React.createElement("option", { value: "12" }, "12"), /* @__PURE__ */ React.createElement("option", { value: "20" }, "20"))), /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: run }, "Recalculate"))), /* @__PURE__ */ React.createElement("div", { className: "metrics" }, /* @__PURE__ */ React.createElement(Metric, { label: "Text documents", value: data?.documents ?? 0, sub: "descriptions available", icon: BarChart3, color: "blue" })), /* @__PURE__ */ React.createElement(Card, { title: "Most dominant breakdown terms" }, /* @__PURE__ */ React.createElement("p", { className: "tfidf-description" }, "The longest bar represents the word or phrase that is most frequent and specific across the breakdown descriptions."), /* @__PURE__ */ React.createElement("div", { id: "tfidfChart", className: "tfidf-chart", style: { height: Math.max(430, limit * 34) } })));
+}
+function ModelPage() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const run = async () => {
+    setLoading(true);
+    try {
+      setData(await api("/api/model", { method: "POST" }));
+    } catch (e) {
+      setData({ error: e.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    run();
+  }, []);
+  const matrix = data?.metrics?.["Random Forest"]?.confusion_matrix;
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "page-title" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "SUPERVISED LEARNING"), /* @__PURE__ */ React.createElement("h1", null, "Next-month breakdown prediction")), /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: run, disabled: loading }, loading ? "Processing..." : "Train models")), data?.error && /* @__PURE__ */ React.createElement("div", { className: "notice error" }, data.error), data?.metrics && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "metrics" }, Object.entries(data.metrics).map(([name, m]) => /* @__PURE__ */ React.createElement(Metric, { key: name, label: name, value: `${(m.accuracy * 100).toFixed(1)}%`, sub: `F1 ${(m.f1 * 100).toFixed(1)}% \u2022 ROC-AUC ${(m.roc_auc * 100).toFixed(1)}%`, icon: BrainCircuit, color: name.includes("Forest") ? "orange" : "blue" }))), /* @__PURE__ */ React.createElement(Card, { title: "Detailed metrics" }, /* @__PURE__ */ React.createElement("div", { className: "table-wrap" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Model"), /* @__PURE__ */ React.createElement("th", null, "Accuracy"), /* @__PURE__ */ React.createElement("th", null, "Precision"), /* @__PURE__ */ React.createElement("th", null, "Recall"), /* @__PURE__ */ React.createElement("th", null, "F1-score"), /* @__PURE__ */ React.createElement("th", null, "ROC-AUC"))), /* @__PURE__ */ React.createElement("tbody", null, Object.entries(data.metrics).map(([name, m]) => /* @__PURE__ */ React.createElement("tr", { key: name }, /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("b", null, name)), /* @__PURE__ */ React.createElement("td", null, (m.accuracy * 100).toFixed(1), "%"), /* @__PURE__ */ React.createElement("td", null, (m.precision * 100).toFixed(1), "%"), /* @__PURE__ */ React.createElement("td", null, (m.recall * 100).toFixed(1), "%"), /* @__PURE__ */ React.createElement("td", null, (m.f1 * 100).toFixed(1), "%"), /* @__PURE__ */ React.createElement("td", null, (m.roc_auc * 100).toFixed(1), "%"))))))), matrix && /* @__PURE__ */ React.createElement(Card, { title: "Confusion matrix \u2014 Random Forest" }, /* @__PURE__ */ React.createElement("div", { className: "table-wrap" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null), /* @__PURE__ */ React.createElement("th", null, "Predicted normal"), /* @__PURE__ */ React.createElement("th", null, "Predicted breakdown"))), /* @__PURE__ */ React.createElement("tbody", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Actual normal"), /* @__PURE__ */ React.createElement("td", null, matrix[0][0]), /* @__PURE__ */ React.createElement("td", null, matrix[0][1])), /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Actual breakdown"), /* @__PURE__ */ React.createElement("td", null, matrix[1][0]), /* @__PURE__ */ React.createElement("td", null, matrix[1][1]))))), /* @__PURE__ */ React.createElement("div", { className: "notice" }, "Rows show actual conditions, while columns show model predictions."))));
+}
+function App() {
+  const [page, setPage] = useState("dashboard");
+  const [unit, setUnit] = useState("");
+  const [role, setRole] = useState(() => localStorage.getItem("portalRole") || "user");
+  const [summary, setSummary] = useState(null);
+  useEffect(() => api("/api/summary").then(setSummary), []);
+  useEffect(() => {
+    localStorage.setItem("portalRole", role);
+  }, [role]);
+  const units = summary?.units_list || [];
+  return /* @__PURE__ */ React.createElement("div", { className: "app" }, /* @__PURE__ */ React.createElement(Side, { page, setPage, role }), /* @__PURE__ */ React.createElement("main", null, /* @__PURE__ */ React.createElement(Header, { unit, setUnit, units, role, setRole }), /* @__PURE__ */ React.createElement("div", { className: "content" }, page === "dashboard" && /* @__PURE__ */ React.createElement(Dashboard, { unit, setUnit, units, role, setPage }), " ", page === "data" && role === "admin" && /* @__PURE__ */ React.createElement(DataPage, { unit }), " ", page === "cluster" && /* @__PURE__ */ React.createElement(ClusterPage, { unit }), " ", page === "anomaly" && /* @__PURE__ */ React.createElement(AnomalyPage, { unit }), " ", page === "tfidf" && /* @__PURE__ */ React.createElement(TfidfPage, null), " ", page === "model" && /* @__PURE__ */ React.createElement(ModelPage, null), " ", page === "report" && /* @__PURE__ */ React.createElement(ReportPage, null), " ", page === "requests" && /* @__PURE__ */ React.createElement(RequestsPage, { unit, role }))));
+}
+function ClusterPage({ unit }) {
+  const [k, setK] = useState(3);
+  const [data, setData] = useState(null);
+  const run = () => api(`/api/kmeans?k=${k}${unit ? `&unit=${encodeURIComponent(unit)}` : ""}`, { method: "POST" }).then(setData).catch(() => setData(null));
+  useEffect(() => {
+    run();
+  }, [unit]);
+  useEffect(() => {
+    if (!data?.points?.length) return;
+    const before = data.points.map((p) => ({ x: p.usage, y: p.damage, text: `${p.unit} \u2022 ${p.periode}` }));
+    const after = data.points.map((p) => ({ x: p.plot_x, y: p.plot_y, cluster: p.cluster, text: `${p.unit} \u2022 ${p.periode}` }));
+    Plotly.newPlot("clusterBeforeChart", [{ x: before.map((p) => p.x), y: before.map((p) => p.y), mode: "markers", type: "scatter", marker: { color: "#6b7280", size: 9, opacity: 0.75 }, text: before.map((p) => p.text), hovertemplate: "%{text}<br>X: %{x}<br>Y: %{y}<extra></extra>" }], { margin: { l: 45, r: 20, t: 15, b: 45 }, paper_bgcolor: "transparent", plot_bgcolor: "transparent", xaxis: { title: "Usage", gridcolor: "#edf0f5" }, yaxis: { title: "Breakdowns", gridcolor: "#edf0f5" }, font: { family: "DM Sans" } }, { responsive: true, displayModeBar: false });
+    Plotly.newPlot("clusterAfterChart", [{ x: after.map((p) => p.x), y: after.map((p) => p.y), mode: "markers", type: "scatter", marker: { color: after.map((p) => p.cluster), colorscale: "Portland", size: 10, opacity: 0.9 }, text: after.map((p) => p.text), hovertemplate: "%{text}<br>Cluster: %{marker.color}<extra></extra>" }], { margin: { l: 45, r: 20, t: 15, b: 45 }, paper_bgcolor: "transparent", plot_bgcolor: "transparent", xaxis: { title: "Feature 1", range: [0, 100], gridcolor: "#edf0f5" }, yaxis: { title: "Feature 2", range: [0, 100], gridcolor: "#edf0f5" }, font: { family: "DM Sans" } }, { responsive: true, displayModeBar: false });
+  }, [data]);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "page-title" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", null, "SEGMENTATION / K-MEANS"), /* @__PURE__ */ React.createElement("h1", null, "Before & After K-Means")), /* @__PURE__ */ React.createElement("div", { className: "actions" }, /* @__PURE__ */ React.createElement("label", { className: "number" }, "Cluster ", /* @__PURE__ */ React.createElement("input", { type: "number", min: "2", max: "8", value: k, onChange: (e) => setK(+e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: run }, "Run"))), /* @__PURE__ */ React.createElement("div", { className: "cluster-comparison" }, /* @__PURE__ */ React.createElement(Card, { title: "Before K-Means" }, /* @__PURE__ */ React.createElement("div", { id: "clusterBeforeChart", style: { height: 360 } })), /* @__PURE__ */ React.createElement(Card, { title: "After K-Means" }, /* @__PURE__ */ React.createElement("div", { id: "clusterAfterChart", style: { height: 360 } }))), data && /* @__PURE__ */ React.createElement("div", { className: "info-grid" }, /* @__PURE__ */ React.createElement(Card, { title: "Cluster size" }, /* @__PURE__ */ React.createElement("div", { className: "cluster-sizes" }, data.sizes.map((n, i) => /* @__PURE__ */ React.createElement("div", { key: i }, /* @__PURE__ */ React.createElement("span", null, "Cluster ", i + 1), /* @__PURE__ */ React.createElement("strong", null, n))))), /* @__PURE__ */ React.createElement(Card, { title: "Configuration" }, /* @__PURE__ */ React.createElement("dl", null, /* @__PURE__ */ React.createElement("dt", null, "Features"), /* @__PURE__ */ React.createElement("dd", null, data.features.join(", ")), /* @__PURE__ */ React.createElement("dt", null, "Inertia"), /* @__PURE__ */ React.createElement("dd", null, data.inertia.toFixed(2))))));
+}
+createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(App, null));

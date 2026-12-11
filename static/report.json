@@ -1,0 +1,53 @@
+{
+  "title": "Unit breakdown analysis report",
+  "subtitle": "Methodology, results, interpretation, and limitations",
+  "abstract": "This dashboard converts equipment usage and breakdown history into operational indicators. The analysis supports monitoring but does not replace technician assessment or formal approval.",
+  "sections": [
+    {
+      "eyebrow": "01 / CONTEXT",
+      "title": "Analysis objectives",
+      "icon": "context",
+      "paragraphs": [
+        "Provide an overview of unit usage, breakdown frequency, operational anomalies, and next-month breakdown risk.",
+        "Every result should be verified against field conditions, maintenance schedules, and unit inspection history."
+      ]
+    },
+    {
+      "eyebrow": "02 / METHODOLOGY",
+      "title": "Data processing workflow",
+      "icon": "method",
+      "paragraphs": [
+        "Data is cleaned, numeric values are processed, units and periods are grouped, and features are used in each analytical method.",
+        "K-Means groups units by usage and breakdown patterns. Isolation Forest detects deviations from normal behavior. TF-IDF measures term weights in breakdown descriptions."
+      ]
+    },
+    {
+      "eyebrow": "03 / MODELING",
+      "title": "Next-month breakdown prediction",
+      "icon": "model",
+      "paragraphs": [
+        "Random Forest and Logistic Regression are used as comparative models for predicting next-month breakdown targets.",
+        "Accuracy shows the proportion of correct predictions. Precision measures breakdown prediction accuracy. Recall measures how many breakdown cases are found. F1 and ROC-AUC provide additional model-quality measures."
+      ]
+    },
+    {
+      "eyebrow": "04 / INTERPRETATION",
+      "title": "How to read the charts",
+      "icon": "interpretation",
+      "paragraphs": [
+        "In the trend chart, the line represents usage and the bars represent breakdowns for each period.",
+        "In TF-IDF, the longest bar represents the term with the highest combined weight in breakdown descriptions.",
+        "In the confusion matrix, rows represent actual conditions and columns represent model predictions."
+      ]
+    },
+    {
+      "eyebrow": "05 / VALIDATION",
+      "title": "Decision limits and limitations",
+      "icon": "validation",
+      "paragraphs": [
+        "Automatic results should not be treated as conclusive proof of a breakdown. Use them as signals for further inspection.",
+        "Synthetic data is suitable for demonstration but does not represent field performance. Experiments and tolerance limits should be validated with operational data."
+      ]
+    }
+  ]
+}
