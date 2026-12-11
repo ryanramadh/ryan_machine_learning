@@ -2,6 +2,10 @@ import json
 import shutil
 from pathlib import Path
 
+import numpy as np
+import pandas as np_pd
+import pandas as pd
+
 from backend.main import (
     anomaly,
     clean_df,
@@ -25,7 +29,102 @@ def write_json(name, payload):
     )
 
 
+def generate_demo_dataset():
+    rng = np.random.default_rng(2026)
+    rows = 600
+    units = [f"DEMO-{i:03d}" for i in range(1, 13)]
+    periods = []
+    year, month = 2024, 1
+    for _ in range(60):
+        periods.append(f"{year:04d}-{month:02d}-01")
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+
+    n_hari_tercatat = rng.integers(20, 31, rows)
+    n_hari_off = rng.integers(0, 8, rows)
+    total_pakai = rng.uniform(30, 320, rows).round(2)
+    rata2_pakai_harian = (total_pakai / n_hari_tercatat).round(2)
+    std_pakai_harian = rng.uniform(.15, 4.2, rows).round(2)
+    total_ritase = rng.uniform(8, 180, rows).round(2)
+    total_tonase = rng.uniform(20, 1050, rows).round(2)
+    pct_hari_off = (n_hari_off / n_hari_tercatat).round(3)
+    riwayat = rng.uniform(.1, 7.5, rows).round(2)
+
+    risk = (
+        0.012 * (total_pakai - 175)
+        + 0.22 * riwayat
+        + 1.8 * pct_hari_off
+        + 0.16 * std_pakai_harian
+        + rng.normal(0, 1.15, rows)
+    )
+    probability = 1 / (1 + np.exp(-risk + 0.15))
+    target = (rng.random(rows) < probability).astype(int)
+    flip = rng.random(rows) < 0.16
+    target[flip] = 1 - target[flip]
+
+    positive_descriptions = np.array([
+        "Hydraulic oil leak at pump housing",
+        "Brake pad wear during repeated stopping",
+        "Cooling fan vibration and bearing noise",
+        "Battery voltage drop under heavy load",
+        "Hydraulic hose abrasion and pressure loss",
+        "Starter motor intermittent failure",
+        "Track tension loss after field operation",
+        "Alternator output fluctuation",
+        "Suspension joint excessive play",
+        "Air filter clogging with dust accumulation",
+        "Radiator fin damage and coolant loss",
+        "Transmission noise during gear change",
+    ])
+    normal_descriptions = np.array([
+        "Routine inspection completed with no fault",
+        "Visual inspection shows normal condition",
+        "Preventive maintenance completed",
+        "Lubrication service completed",
+        "Sensor reading within operating range",
+        "Pressure test passed",
+        "Noise level remained within baseline",
+        "Filter replaced during scheduled service",
+        "Fluid level checked and refilled",
+        "Alignment check passed",
+    ])
+    descriptions = np.array([
+        rng.choice(positive_descriptions) if target[i] else rng.choice(normal_descriptions)
+        for i in range(rows)
+    ])
+    n_kerusakan = np.where(target == 1, rng.integers(0, 4, rows), rng.integers(0, 2, rows))
+    anomaly = (rng.random(rows) < (0.06 + 0.09 * probability)).astype(int)
+
+    df = pd.DataFrame({
+        "unit_code": [units[i % len(units)] for i in range(rows)],
+        "periode": [periods[i % len(periods)] for i in range(rows)],
+        "tahun": [int(p[:4]) for p in periods] * 10,
+        "bulan": [int(p[5:7]) for p in periods] * 10,
+        "total_pakai": total_pakai,
+        "rata2_pakai_harian": rata2_pakai_harian,
+        "std_pakai_harian": std_pakai_harian,
+        "n_hari_tercatat": n_hari_tercatat,
+        "n_hari_off": n_hari_off,
+        "total_ritase": total_ritase,
+        "total_tonase": total_tonase,
+        "pct_hari_off": pct_hari_off,
+        "n_kerusakan": n_kerusakan,
+        "n_kerusakan_bulan_depan": target,
+        "riwayat_kerusakan_3bln": riwayat,
+        "target_breakdown_next_month": target,
+        "is_anomaly": anomaly,
+        "anomaly_score": np.where(anomaly, rng.uniform(.62, .98, rows), rng.uniform(.04, .48, rows)).round(4),
+        "deskripsi_gabungan": descriptions,
+        "deskripsi": descriptions,
+        "is_synthetic": np.ones(rows, dtype=int),
+        "is_imputed": np.zeros(rows, dtype=int),
+    })
+    df.to_csv(ROOT / "demo_dataset.csv", index=False)
+
+
 def main():
+    generate_demo_dataset()
     bundled_csv = ROOT / "demo_dataset.csv"
     if bundled_csv.exists():
         shutil.copyfile(bundled_csv, ROOT / "static" / "demo_dataset.csv")

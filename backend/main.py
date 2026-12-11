@@ -33,7 +33,7 @@ app = FastAPI(title="ML Maintenance Portal", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 CURRENT_DF: Optional[pd.DataFrame] = None
-DEMO_AUGMENTATION = True
+DEMO_AUGMENTATION = False
 
 
 def load_default():
@@ -113,15 +113,15 @@ def augment_demo_data(df: pd.DataFrame):
     if not DEMO_AUGMENTATION or df.empty:
         return df, 0
     df = clean_df(df)
-    rng = np.random.default_rng(42)
-    rows = 300
+    rng = np.random.default_rng(2026)
+    rows = 600
     synthetic = pd.DataFrame(index=range(rows), columns=df.columns, dtype=object)
     synthetic.loc[:, "is_synthetic"] = 1
     synthetic.loc[:, "is_imputed"] = 0
-    units = [f"ALAT-{i:03d}" for i in range(1, 11)]
+    units = [f"DEMO-{i:03d}" for i in range(1, 13)]
     periods = []
     year, month = 2024, 1
-    for _ in range(50):
+    for _ in range(60):
         periods.append(f"{year:04d}-{month:02d}-01")
         month += 1
         if month == 13:
@@ -130,25 +130,64 @@ def augment_demo_data(df: pd.DataFrame):
     synthetic.loc[:, "periode"] = [periods[i % len(periods)] for i in range(rows)]
     synthetic.loc[:, "tahun"] = synthetic["periode"].str[:4].astype(int)
     synthetic.loc[:, "bulan"] = synthetic["periode"].str[5:7].astype(int)
-    positive = np.array([1] * 100 + [0] * 200)
-    rng.shuffle(positive)
+    synthetic.loc[:, "n_hari_off"] = rng.integers(0, 8, rows)
+    synthetic.loc[:, "n_hari_tercatat"] = rng.integers(20, 31, rows)
+    synthetic.loc[:, "pct_hari_off"] = (synthetic["n_hari_off"] / synthetic["n_hari_tercatat"]).round(3)
+    synthetic.loc[:, "total_pakai"] = rng.uniform(30, 320, rows).round(2)
+    synthetic.loc[:, "rata2_pakai_harian"] = rng.uniform(2, 14, rows).round(2)
+    synthetic.loc[:, "std_pakai_harian"] = rng.uniform(.15, 4.2, rows).round(2)
+    synthetic.loc[:, "total_ritase"] = rng.uniform(8, 180, rows).round(2)
+    synthetic.loc[:, "total_tonase"] = rng.uniform(20, 1050, rows).round(2)
+    synthetic.loc[:, "riwayat_kerusakan_3bln"] = rng.uniform(.1, 7.5, rows).round(2)
+
+    risk = (
+        0.012 * (synthetic["total_pakai"] - 175)
+        + 0.22 * synthetic["riwayat_kerusakan_3bln"]
+        + 1.8 * synthetic["pct_hari_off"]
+        + 0.16 * synthetic["std_pakai_harian"]
+        + rng.normal(0, 1.15, rows)
+    )
+    probability = 1 / (1 + np.exp(-risk + 0.15))
+    positive = (rng.random(rows) < probability).astype(int)
+    flip = rng.random(rows) < 0.16
+    positive[flip] = 1 - positive[flip]
     synthetic.loc[:, "target_breakdown_next_month"] = positive
     synthetic.loc[:, "n_kerusakan_bulan_depan"] = positive
-    synthetic.loc[:, "n_kerusakan"] = np.where(positive, rng.integers(1, 4, rows), 0)
-    anomaly = np.array([1] * 25 + [0] * 275)
-    rng.shuffle(anomaly)
+    synthetic.loc[:, "n_kerusakan"] = np.where(positive == 1, rng.integers(0, 4, rows), rng.integers(0, 2, rows))
+
+    anomaly = (rng.random(rows) < (0.06 + 0.09 * probability)).astype(int)
     synthetic.loc[:, "is_anomaly"] = anomaly
-    synthetic.loc[:, "anomaly_score"] = np.where(anomaly, rng.uniform(.8, 1, rows), rng.uniform(.05, .35, rows))
-    synthetic.loc[:, "total_pakai"] = rng.uniform(20, 280, rows).round(2)
-    synthetic.loc[:, "rata2_pakai_harian"] = rng.uniform(2, 12, rows).round(2)
-    synthetic.loc[:, "std_pakai_harian"] = rng.uniform(.2, 3.5, rows).round(2)
-    synthetic.loc[:, "n_hari_tercatat"] = rng.integers(15, 31, rows)
-    synthetic.loc[:, "n_hari_off"] = rng.integers(1, 6, rows)
-    synthetic.loc[:, "total_ritase"] = rng.uniform(5, 150, rows).round(2)
-    synthetic.loc[:, "total_tonase"] = rng.uniform(10, 900, rows).round(2)
-    synthetic.loc[:, "pct_hari_off"] = (synthetic["n_hari_off"] / synthetic["n_hari_tercatat"]).round(3)
-    synthetic.loc[:, "riwayat_kerusakan_3bln"] = rng.uniform(.1, 6, rows).round(2)
-    synthetic.loc[:, "deskripsi_gabungan"] = np.where(positive, "Inspection simulation: component replacement", "")
+    synthetic.loc[:, "anomaly_score"] = np.where(anomaly, rng.uniform(.62, .98, rows), rng.uniform(.04, .48, rows))
+    positive_descriptions = np.array([
+        "Hydraulic oil leak at pump housing",
+        "Brake pad wear during repeated stopping",
+        "Cooling fan vibration and bearing noise",
+        "Battery voltage drop under heavy load",
+        "Hydraulic hose abrasion and pressure loss",
+        "Starter motor intermittent failure",
+        "Track tension loss after field operation",
+        "Alternator output fluctuation",
+        "Suspension joint excessive play",
+        "Air filter clogging with dust accumulation",
+        "Radiator fin damage and coolant loss",
+        "Transmission noise during gear change",
+    ])
+    normal_descriptions = np.array([
+        "Routine inspection completed with no fault",
+        "Visual inspection shows normal condition",
+        "Preventive maintenance completed",
+        "Lubrication service completed",
+        "Sensor reading within operating range",
+        "Pressure test passed",
+        "Noise level remained within baseline",
+        "Filter replaced during scheduled service",
+        "Fluid level checked and refilled",
+        "Alignment check passed",
+    ])
+    descriptions = np.empty(rows, dtype=object)
+    for i in range(rows):
+        descriptions[i] = rng.choice(positive_descriptions) if positive[i] else rng.choice(normal_descriptions)
+    synthetic.loc[:, "deskripsi_gabungan"] = descriptions
     if "deskripsi" in synthetic:
         synthetic.loc[:, "deskripsi"] = synthetic["deskripsi_gabungan"]
     if "cluster" in synthetic:
@@ -349,7 +388,7 @@ def model_api():
     if target not in df:
         raise HTTPException(400, "target_breakdown_next_month column was not found")
     # Exclude calculated outputs to prevent target/data leakage during training.
-    exclude = {target, "n_kerusakan_bulan_depan", "deskripsi_gabungan", "deskripsi", "periode", "unit_code", "tahun", "bulan", "cluster", "anomaly_score", "is_anomaly"}
+    exclude = {target, "n_kerusakan_bulan_depan", "n_kerusakan", "deskripsi_gabungan", "deskripsi", "periode", "unit_code", "tahun", "bulan", "cluster", "anomaly_score", "is_anomaly", "is_synthetic", "is_imputed"}
     exclude.update(c for c in df.columns if c.startswith("tfidf_"))
     numeric = [c for c in df.select_dtypes(include=["number", "bool"]).columns if c not in exclude]
     X = df[numeric].apply(pd.to_numeric, errors="coerce")
