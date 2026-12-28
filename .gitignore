@@ -9,3 +9,4 @@ server.log
 data/
 *.csv
 !demo_dataset.csv
+!static/data-sheet-template.csv
