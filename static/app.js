@@ -3,8 +3,21 @@ import { createRoot } from 'react-dom/client';
 import { Activity, AlertTriangle, BarChart3, Database, FileSpreadsheet, Layers3, Upload, BrainCircuit, Download, Search, Menu, Gauge, ChevronDown, MessageSquare, ShieldCheck, UserRound, Send, Bell, ArrowRight, CheckCircle2, Clock3, BookOpen, FileText, ExternalLink } from 'lucide-react';
 
 // Prevent delayed chart requests from drawing into a page that was unmounted.
+const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const plotlyNewPlot = Plotly.newPlot.bind(Plotly);
-Plotly.newPlot = (id, ...args) => document.getElementById(id) ? plotlyNewPlot(id, ...args) : Promise.resolve();
+const plotlyReact = Plotly.react.bind(Plotly);
+Plotly.newPlot = (id, ...args) => {
+ const element = document.getElementById(id);
+ if (!element) return Promise.resolve();
+ const [data, layout={}, config] = args;
+ const animatedLayout = {
+  ...layout,
+  transition: prefersReducedMotion ? {duration:0} : {duration:650,easing:'cubic-in-out'}
+ };
+ return element.classList.contains('js-plotly-plot')
+  ? plotlyReact(element,data,animatedLayout,config)
+  : plotlyNewPlot(element,data,animatedLayout,config);
+};
 
 const API_BASE_URL = String(window.API_BASE_URL || '').replace(/\/+$/, '');
 const API_READ_ONLY = Boolean(window.API_READ_ONLY);

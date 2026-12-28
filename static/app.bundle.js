@@ -2,8 +2,19 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity, AlertTriangle, BarChart3, Database, FileSpreadsheet, Layers3, Upload, BrainCircuit, Download, Search, Menu, Gauge, ChevronDown, MessageSquare, ShieldCheck, UserRound, Send, Bell, ArrowRight, CheckCircle2, Clock3, BookOpen, FileText, ExternalLink } from "lucide-react";
+var prefersReducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 var plotlyNewPlot = Plotly.newPlot.bind(Plotly);
-Plotly.newPlot = (id, ...args) => document.getElementById(id) ? plotlyNewPlot(id, ...args) : Promise.resolve();
+var plotlyReact = Plotly.react.bind(Plotly);
+Plotly.newPlot = (id, ...args) => {
+  const element = document.getElementById(id);
+  if (!element) return Promise.resolve();
+  const [data, layout = {}, config] = args;
+  const animatedLayout = {
+    ...layout,
+    transition: prefersReducedMotion ? { duration: 0 } : { duration: 650, easing: "cubic-in-out" }
+  };
+  return element.classList.contains("js-plotly-plot") ? plotlyReact(element, data, animatedLayout, config) : plotlyNewPlot(element, data, animatedLayout, config);
+};
 var API_BASE_URL = String(window.API_BASE_URL || "").replace(/\/+$/, "");
 var API_READ_ONLY = Boolean(window.API_READ_ONLY);
 var STATIC_MODE = !API_BASE_URL && (window.location.hostname.endsWith("github.io") || new URLSearchParams(window.location.search).has("pages"));
