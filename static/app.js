@@ -69,7 +69,18 @@ function Side({page,setPage,role}) {
  return <aside className="sidebar"><div className="brand"><div className="brand-mark"><Gauge size={20}/></div><div><b>MechE x AI</b><span>Practical AI Literacy</span></div></div><div className="lab-badge">R&amp;D / INDUSTRIAL DIAGNOSTICS</div><nav>{items.map(([id,label,Icon])=><button key={id} className={page===id?'active':''} onClick={()=>setPage(id)}><Icon size={18}/><span>{label}</span></button>)}</nav><div className="sidebar-contact"><ContactCard/></div></aside>
 }
 
-function Header({unit,setUnit,units,role,setRole}) { return <header className="topbar"><button className="menu"><Menu size={20}/></button><div className="breadcrumb">Analytics <span>/</span> Dashboard</div><div className="filters"><div className="role-switch" aria-label="Role selection"><button className={role==='user'?'active':''} onClick={()=>setRole('user')}><UserRound size={14}/> User</button><button className={role==='admin'?'active':''} onClick={()=>setRole('admin')}><ShieldCheck size={14}/> Admin</button></div><div className="search"><Search size={16}/><input placeholder="Search unit..." onChange={e=>setUnit(e.target.value || '')}/></div><label className="select"><ChevronDown size={14}/><select value={unit} onChange={e=>setUnit(e.target.value)}><option value="">All units</option>{units.map(u=><option key={u}>{u}</option>)}</select></label></div></header> }
+function Header({unit,setUnit,units,role,setRole}) {
+ const [unitQuery,setUnitQuery]=useState(unit);
+ useEffect(()=>setUnitQuery(unit),[unit]);
+ const searchUnit=value=>{
+  setUnitQuery(value);
+  const query=value.trim().toLocaleLowerCase();
+  const match=units.find(item=>item.toLocaleLowerCase()===query);
+  if(match)setUnit(match);
+  else if(!query)setUnit('');
+ };
+ return <header className="topbar"><button className="menu" aria-label="Open navigation"><Menu size={20}/></button><div className="breadcrumb">Analytics <span>/</span> Dashboard</div><div className="filters"><div className="role-switch" aria-label="Role selection"><button className={role==='user'?'active':''} onClick={()=>setRole('user')}><UserRound size={14}/> User</button><button className={role==='admin'?'active':''} onClick={()=>setRole('admin')}><ShieldCheck size={14}/> Admin</button></div><div className="search"><Search size={16}/><input aria-label="Search unit" list="unit-search-options" value={unitQuery} placeholder="Search unit..." onChange={event=>searchUnit(event.target.value)} onBlur={()=>{if(unitQuery.trim()&&!units.some(item=>item.toLocaleLowerCase()===unitQuery.trim().toLocaleLowerCase()))setUnitQuery(unit)}}/><datalist id="unit-search-options">{units.map(item=><option key={item} value={item}/>)}</datalist></div><label className="select"><ChevronDown size={14}/><select aria-label="Filter by unit" value={unit} onChange={event=>setUnit(event.target.value)}><option value="">All units</option>{units.map(item=><option key={item} value={item}>{item}</option>)}</select></label></div></header>
+}
 
 function Metric({label,value,sub,icon:Icon,color}) { return <div className="metric"><div className={`metric-icon ${color}`}><Icon size={19}/></div><div><span>{label}</span><strong>{value}</strong><small>{sub}</small></div></div> }
 
@@ -93,14 +104,94 @@ function ContactCard() {
 }
 
 function Dashboard({unit,setUnit,units,role,setPage}) {
- const [summary,setSummary]=useState(null); const [trends,setTrends]=useState(null); const [model,setModel]=useState(null); const [anomalyData,setAnomalyData]=useState(null); const [requests,setRequests]=useState([]);
- useEffect(()=>{api('/api/summary'+(unit?'?unit='+encodeURIComponent(unit):'')).then(setSummary); api('/api/trends'+(unit?`?unit=${encodeURIComponent(unit)}`:'')).then(setTrends); api('/api/model'+(unit?'?unit='+encodeURIComponent(unit):''),{method:'POST'}).then(setModel).catch(()=>{}); api('/api/anomaly'+(unit?'?unit='+encodeURIComponent(unit):''),{method:'POST'}).then(setAnomalyData).catch(()=>{}); api('/api/requests').then(data=>setRequests(data.requests)).catch(()=>{})},[unit]);
- useEffect(()=>{if(trends?.labels?.length) Plotly.newPlot('trendChart',[{x:trends.labels,y:trends.usage,type:'scatter',mode:'lines+markers',name:'Usage',line:{color:'#6366f1',width:3,shape:'spline'},marker:{size:6,color:'#6366f1'},fill:'tozeroy',fillcolor:'rgba(99,102,241,.075)',hovertemplate:'%{x}<br>Usage: %{y:,.0f}<extra></extra>'},{x:trends.labels,y:trends.damage,type:'bar',name:'Breakdowns',yaxis:'y2',marker:{color:'#06b6d4',opacity:.82},width:.55,hovertemplate:'%{x}<br>Breakdowns: %{y:,.0f}<extra></extra>'}],{margin:{l:48,r:48,t:18,b:42},paper_bgcolor:'transparent',plot_bgcolor:'transparent',legend:{orientation:'h',y:1.14,x:0,font:{size:11,color:'#667085'}},bargap:.3,xaxis:{gridcolor:'#eef2f7',linecolor:'#e7edf5',tickfont:{size:10,color:'#8792a5'},fixedrange:true},yaxis:{title:{text:'Usage',font:{size:10,color:'#8792a5'}},gridcolor:'#eef2f7',linecolor:'#e7edf5',tickfont:{size:10,color:'#8792a5'},fixedrange:true},yaxis2:{title:{text:'Breakdowns',font:{size:10,color:'#8792a5'}},overlaying:'y',side:'right',showgrid:false,tickfont:{size:10,color:'#8792a5'},fixedrange:true},font:{family:'DM Sans'},hoverlabel:{bgcolor:'#111827',bordercolor:'#111827',font:{color:'#fff'}},bargroupgap:.12},{responsive:true,displayModeBar:false})},[trends]);
- if(!summary) return <div className="loading">Loading dashboard...</div>
- const openRequests=requests.filter(r=>r.status!=='Completed').length;
+ const [summary,setSummary]=useState(null);
+ const [trends,setTrends]=useState(null);
+ const [model,setModel]=useState(null);
+ const [anomalyData,setAnomalyData]=useState(null);
+ const [requests,setRequests]=useState([]);
+ const [loading,setLoading]=useState(true);
+ const [summaryError,setSummaryError]=useState('');
+ const [dataErrors,setDataErrors]=useState({});
+ const [reload,setReload]=useState(0);
+
+ useEffect(()=>{
+  let cancelled=false;
+  const query=unit?`?unit=${encodeURIComponent(unit)}`:'';
+  setLoading(true);
+  setSummary(null);
+  setTrends(null);
+  setModel(null);
+  setAnomalyData(null);
+  setRequests([]);
+  setSummaryError('');
+  setDataErrors({});
+
+  const loadOptional=(key,path,options,setValue)=>{
+   api(path,options).then(value=>{
+    if(!cancelled)setValue(value);
+   }).catch(error=>{
+    if(!cancelled)setDataErrors(current=>({...current,[key]:error.message}));
+   });
+  };
+
+  api(`/api/summary${query}`).then(value=>{
+   if(!cancelled)setSummary(value);
+  }).catch(error=>{
+   if(!cancelled)setSummaryError(error.message);
+  }).finally(()=>{
+   if(!cancelled)setLoading(false);
+  });
+  loadOptional('trends',`/api/trends${query}`,{},value=>{
+   if(!Array.isArray(value?.labels)||!Array.isArray(value.usage)||!Array.isArray(value.damage))throw new Error('Invalid trend response');
+   setTrends(value);
+  });
+  loadOptional('model',`/api/model${query}`,{method:'POST'},setModel);
+  loadOptional('anomaly',`/api/anomaly${query}`,{method:'POST'},setAnomalyData);
+  loadOptional('requests','/api/requests',{},value=>{
+   if(!Array.isArray(value?.requests))throw new Error('Invalid requests response');
+   setRequests(value.requests);
+  });
+
+  return ()=>{cancelled=true};
+ },[unit,reload]);
+
+ useEffect(()=>{
+  if(!summary||!trends?.labels?.length)return;
+  let active=true;
+  Plotly.newPlot('trendChart',[
+   {x:trends.labels,y:trends.usage,type:'scatter',mode:'lines+markers',name:'Usage',line:{color:'#6366f1',width:3,shape:'spline'},marker:{size:6,color:'#6366f1'},fill:'tozeroy',fillcolor:'rgba(99,102,241,.075)',hovertemplate:'%{x}<br>Usage: %{y:,.0f}<extra></extra>'},
+   {x:trends.labels,y:trends.damage,type:'bar',name:'Breakdowns',yaxis:'y2',marker:{color:'#06b6d4',opacity:.82},width:.55,hovertemplate:'%{x}<br>Breakdowns: %{y:,.0f}<extra></extra>'}
+  ],{
+   margin:{l:48,r:48,t:18,b:42},paper_bgcolor:'transparent',plot_bgcolor:'transparent',
+   legend:{orientation:'h',y:1.14,x:0,font:{size:11,color:'#667085'}},bargap:.3,
+   xaxis:{gridcolor:'#eef2f7',linecolor:'#e7edf5',tickfont:{size:10,color:'#8792a5'},fixedrange:true},
+   yaxis:{title:{text:'Usage',font:{size:10,color:'#8792a5'}},gridcolor:'#eef2f7',linecolor:'#e7edf5',tickfont:{size:10,color:'#8792a5'},fixedrange:true},
+   yaxis2:{title:{text:'Breakdowns',font:{size:10,color:'#8792a5'}},overlaying:'y',side:'right',showgrid:false,tickfont:{size:10,color:'#8792a5'},fixedrange:true},
+   font:{family:'DM Sans'},hoverlabel:{bgcolor:'#111827',bordercolor:'#111827',font:{color:'#fff'}},bargroupgap:.12
+  },{responsive:true,displayModeBar:false}).catch(error=>{
+   if(active)setDataErrors(current=>({...current,trends:error.message}));
+  });
+  return ()=>{active=false};
+ },[summary,trends]);
+
+ if(loading)return <div className="loading" role="status" aria-live="polite">Loading dashboard...</div>;
+ if(summaryError)return <div className="load-error" role="alert"><div><b>Dashboard data could not be loaded</b><p>{summaryError}</p></div><button className="btn secondary" onClick={()=>setReload(value=>value+1)}>Try again</button></div>;
+ if(!summary)return <div className="load-error" role="alert"><b>No dashboard summary was returned.</b><button className="btn secondary" onClick={()=>setReload(value=>value+1)}>Try again</button></div>;
+
+ const openRequests=requests.filter(request=>request.status!=='Completed').length;
  const anomalyRate=summary.rows?Math.round(summary.anomaly_rows/summary.rows*100):0;
  const breakdownRate=Math.round((summary.breakdown_rate||0)*100);
- return <><div className="page-title dashboard-hero"><div><span>OPERATIONS & MAINTENANCE</span><h1>Unit performance summary</h1><p>Data validation, anomaly detection, and maintenance decisions in one workflow.</p></div><div className="hero-actions"><button className="btn secondary" onClick={()=>setPage('requests')}><Bell size={16}/> Requests {openRequests>0&&<b className="action-badge">{openRequests}</b>}</button>{role==='admin'&&<button className="btn primary" onClick={()=>setPage('data')}><Database size={16}/> Manage data</button>}</div></div><div className="workflow-strip"><div><span>01</span><b>Data validated</b><small>{summary.rows} rows ready for analysis</small></div><div><span>02</span><b>Anomalies detected</b><small>{summary.anomaly_rows} signals to review</small></div><div><span>03</span><b>Models evaluated</b><small>{model?.metrics?'2 models completed':'Awaiting results'}</small></div><div><span>04</span><b>Actions tracked</b><small>{openRequests} open requests</small></div></div><div className="metrics"><Metric label="Total data rows" value={summary.rows.toLocaleString('en-US')} sub={`${summary.units} registered units`} icon={Database} color="blue"/><Metric label="Periods recorded" value={summary.periods} sub="months/periods" icon={Activity} color="orange"/><Metric label="Breakdowns recorded" value={summary.breakdown_rows} sub="rows with breakdowns" icon={AlertTriangle} color="red"/><Metric label="Anomalies detected" value={summary.anomaly_rows} sub="based on current data" icon={Layers3} color="purple"/></div><div className="dashboard-grid"><Card title="Usage and breakdowns" className="trend-card"><div id="trendChart" style={{height:330}}/></Card><Card title="Operational signals" className="signals-card"><div className="signal-list"><div><span className="signal-icon red"><AlertTriangle size={16}/></span><div><b>Breakdown risk</b><small>{breakdownRate}% of {summary.scored_rows} scored rows have a breakdown target</small></div><strong>{breakdownRate}%</strong></div><div><span className="signal-icon purple"><Layers3 size={16}/></span><div><b>Anomaly ratio</b><small>{anomalyRate}% of the current dataset</small></div><strong>{anomalyRate}%</strong></div><div><span className="signal-icon blue"><CheckCircle2 size={16}/></span><div><b>Data integrity</b><small>{summary.imputed_rows} rows contain imputed values</small></div><strong>{summary.imputed_rows===0?'OK':'Perlu cek'}</strong></div></div></Card></div><div className="dashboard-grid lower-grid"><div className="info-grid"><MatrixCard title="Confusion matrix — Random Forest" matrix={model?.metrics?.['Random Forest']?.confusion_matrix} reference="Reference: next-month breakdown target label."/><MatrixCard title="Confusion matrix — Isolation Forest" matrix={anomalyData?.confusion_matrix} reference={anomalyData?.matrix_reference||'Reference: is_anomaly label in the dataset.'}/></div><Card title="Request activity" className="activity-card"><div className="activity-list">{requests.slice(0,3).length?requests.slice(0,3).map(r=><button key={r.id} onClick={()=>setPage('requests')}><span className={`activity-dot ${r.status==='Completed'?'done':r.status==='In progress'?'process':'new'}`}>{r.status==='Completed'?<CheckCircle2 size={14}/>:<Clock3 size={14}/>}</span><div><b>{r.title}</b><small>#{r.id} · {r.requester} · {r.status}</small></div><ArrowRight size={15}/></button>):<div className="empty-state">No request activity yet.</div>}</div></Card></div><TestingNotes/></>
+ const errorLabels={trends:'Trend chart',model:'Model metrics',anomaly:'Anomaly analysis',requests:'Requests'};
+
+ return <>
+  <div className="page-title dashboard-hero"><div><span>OPERATIONS &amp; MAINTENANCE</span><h1>Unit performance summary</h1><p>Data validation, anomaly detection, and maintenance decisions in one workflow.</p></div><div className="hero-actions"><button className="btn secondary" onClick={()=>setPage('requests')}><Bell size={16}/> Requests {openRequests>0&&<b className="action-badge">{openRequests}</b>}</button>{role==='admin'&&<button className="btn primary" onClick={()=>setPage('data')}><Database size={16}/> Manage data</button>}</div></div>
+  <div className="workflow-strip"><div><span>01</span><b>Data validated</b><small>{summary.rows} rows ready for analysis</small></div><div><span>02</span><b>Anomalies detected</b><small>{summary.anomaly_rows} signals to review</small></div><div><span>03</span><b>Models evaluated</b><small>{model?.metrics?'2 models completed':dataErrors.model?'Unavailable':'Processing...'}</small></div><div><span>04</span><b>Actions tracked</b><small>{openRequests} open requests</small></div></div>
+  <div className="metrics"><Metric label="Total data rows" value={summary.rows.toLocaleString('en-US')} sub={`${summary.units} registered units`} icon={Database} color="blue"/><Metric label="Periods recorded" value={summary.periods} sub="months/periods" icon={Activity} color="orange"/><Metric label="Breakdowns recorded" value={summary.breakdown_rows} sub="rows with breakdowns" icon={AlertTriangle} color="red"/><Metric label="Anomalies detected" value={summary.anomaly_rows} sub="based on current data" icon={Layers3} color="purple"/></div>
+  {Object.entries(dataErrors).filter(([key])=>key!=='trends').map(([key,message])=><div key={key} className="notice error" role="status">{errorLabels[key]||'Dashboard section'} unavailable: {message}</div>)}
+  <div className="dashboard-grid"><Card title="Usage and breakdowns" className="trend-card"><div id="trendChart" style={{height:330}}>{!trends?.labels?.length&&<div className="chart-state" role="status">{dataErrors.trends?`Trend unavailable: ${dataErrors.trends}`:'Loading monthly trends...'}</div>}</div></Card><Card title="Operational signals" className="signals-card"><div className="signal-list"><div><span className="signal-icon red"><AlertTriangle size={16}/></span><div><b>Breakdown risk</b><small>{breakdownRate}% of {summary.scored_rows} scored rows have a breakdown target</small></div><strong>{breakdownRate}%</strong></div><div><span className="signal-icon purple"><Layers3 size={16}/></span><div><b>Anomaly ratio</b><small>{anomalyRate}% of the current dataset</small></div><strong>{anomalyRate}%</strong></div><div><span className="signal-icon blue"><CheckCircle2 size={16}/></span><div><b>Data integrity</b><small>{summary.imputed_rows} rows contain imputed values</small></div><strong>{summary.imputed_rows===0?'OK':'Review'}</strong></div></div></Card></div>
+  <div className="dashboard-grid lower-grid"><div className="info-grid"><MatrixCard title="Confusion matrix — Random Forest" matrix={model?.metrics?.['Random Forest']?.confusion_matrix} reference="Reference: next-month breakdown target label."/><MatrixCard title="Confusion matrix — Isolation Forest" matrix={anomalyData?.confusion_matrix} reference={anomalyData?.matrix_reference||'Reference: is_anomaly label in the dataset.'}/></div><Card title="Request activity" className="activity-card"><div className="activity-list">{requests.slice(0,3).length?requests.slice(0,3).map(request=><button key={request.id} onClick={()=>setPage('requests')}><span className={`activity-dot ${request.status==='Completed'?'done':request.status==='In progress'?'process':'new'}`}>{request.status==='Completed'?<CheckCircle2 size={14}/>:<Clock3 size={14}/>}</span><div><b>{request.title}</b><small>#{request.id} · {request.requester} · {request.status}</small></div><ArrowRight size={15}/></button>):<div className="empty-state">{dataErrors.requests?'Request activity is unavailable.':'No request activity yet.'}</div>}</div></Card></div>
+  <TestingNotes/>
+ </>;
 }
 
 function RequestsPage({unit,role}) {
@@ -195,7 +286,26 @@ function TfidfPage({unit}){
 
 function ModelPage({unit}){const [data,setData]=useState(null);const [loading,setLoading]=useState(false);const run=async()=>{setLoading(true);try{setData(await api('/api/model'+(unit?'?unit='+encodeURIComponent(unit):''),{method:'POST'}))}catch(e){setData({error:e.message})}finally{setLoading(false)}};useEffect(()=>{run()},[unit]);const matrix=data?.metrics?.['Random Forest']?.confusion_matrix;return <><div className="page-title"><div><span>SUPERVISED LEARNING</span><h1>Next-month breakdown prediction</h1></div><button className="btn primary" onClick={run} disabled={loading}>{loading?'Processing...':'Train models'}</button></div>{data?.error&&<div className="notice error">{data.error}</div>}{data?.metrics&&<><div className="metrics">{Object.entries(data.metrics).map(([name,m])=><Metric key={name} label={name} value={`${(m.accuracy*100).toFixed(1)}%`} sub={`F1 ${(m.f1*100).toFixed(1)}% • ROC-AUC ${m.roc_auc===null?'N/A':(m.roc_auc*100).toFixed(1)+'%'}`} icon={BrainCircuit} color={name.includes('Forest')?'orange':'blue'}/>)}</div><div className="notice">Evaluation: {data.split_method==='chronological_holdout'?'chronological holdout':'stratified random split'} - {data.train_rows} training rows - {data.test_rows} test rows - {data.excluded_rows} rows excluded for missing or invalid target labels or periods.</div><Card title="Detailed metrics"><div className="table-wrap"><table><thead><tr><th>Model</th><th>Accuracy</th><th>Precision</th><th>Recall</th><th>F1-score</th><th>ROC-AUC</th></tr></thead><tbody>{Object.entries(data.metrics).map(([name,m])=><tr key={name}><td><b>{name}</b></td><td>{(m.accuracy*100).toFixed(1)}%</td><td>{(m.precision*100).toFixed(1)}%</td><td>{(m.recall*100).toFixed(1)}%</td><td>{(m.f1*100).toFixed(1)}%</td><td>{m.roc_auc===null?'N/A':(m.roc_auc*100).toFixed(1)+'%'}</td></tr>)}</tbody></table></div></Card>{matrix&&<Card title="Confusion matrix — Random Forest"><div className="table-wrap"><table><thead><tr><th></th><th>Predicted normal</th><th>Predicted breakdown</th></tr></thead><tbody><tr><th>Actual normal</th><td>{matrix[0][0]}</td><td>{matrix[0][1]}</td></tr><tr><th>Actual breakdown</th><td>{matrix[1][0]}</td><td>{matrix[1][1]}</td></tr></tbody></table></div><div className="notice">Rows show actual conditions, while columns show model predictions.</div></Card>}</>}</>}
 
-function App(){const [page,setPage]=useState('dashboard');const [unit,setUnit]=useState('');const [role,setRole]=useState(()=>localStorage.getItem('portalRole')||'user');const [summary,setSummary]=useState(null);useEffect(()=>api('/api/summary').then(setSummary),[]);useEffect(()=>{localStorage.setItem('portalRole',role)},[role]);const units=summary?.units_list||[];return <div className="app"><Side page={page} setPage={setPage} role={role}/><main><Header unit={unit} setUnit={setUnit} units={units} role={role} setRole={setRole}/><div className="content">{page==='dashboard'&&<Dashboard unit={unit} setUnit={setUnit} units={units} role={role} setPage={setPage}/>} {page==='datasheet'&&<DataSheetPage/>} {page==='data'&&role==='admin'&&<DataPage unit={unit}/>} {page==='cluster'&&<ClusterPage unit={unit}/>} {page==='anomaly'&&<AnomalyPage unit={unit}/>} {page==='tfidf'&&<TfidfPage unit={unit}/>} {page==='model'&&<ModelPage unit={unit}/>} {page==='report'&&<ReportPage/>} {page==='requests'&&<RequestsPage unit={unit} role={role}/>}</div></main></div>}
+function App(){
+ const [page,setPage]=useState('dashboard');
+ const [unit,setUnit]=useState('');
+ const [role,setRole]=useState(()=>localStorage.getItem('portalRole')||'user');
+ const [summary,setSummary]=useState(null);
+ const [unitListError,setUnitListError]=useState('');
+ const [unitsReload,setUnitsReload]=useState(0);
+ useEffect(()=>{
+  let active=true;
+  api('/api/summary').then(value=>{
+   if(active){setSummary(value);setUnitListError('');}
+  }).catch(error=>{
+   if(active)setUnitListError(error.message);
+  });
+  return ()=>{active=false};
+ },[unitsReload]);
+ useEffect(()=>{localStorage.setItem('portalRole',role)},[role]);
+ const units=summary?.units_list||[];
+ return <div className="app"><Side page={page} setPage={setPage} role={role}/><main><Header unit={unit} setUnit={setUnit} units={units} role={role} setRole={setRole}/>{unitListError&&page!=='dashboard'&&<div className="global-load-error" role="alert">Unit filters could not be loaded: {unitListError}<button className="btn secondary" onClick={()=>setUnitsReload(value=>value+1)}>Retry</button></div>}<div className="content">{page==='dashboard'&&<Dashboard unit={unit} setUnit={setUnit} units={units} role={role} setPage={setPage}/>} {page==='datasheet'&&<DataSheetPage/>} {page==='data'&&role==='admin'&&<DataPage unit={unit}/>} {page==='cluster'&&<ClusterPage unit={unit}/>} {page==='anomaly'&&<AnomalyPage unit={unit}/>} {page==='tfidf'&&<TfidfPage unit={unit}/>} {page==='model'&&<ModelPage unit={unit}/>} {page==='report'&&<ReportPage/>} {page==='requests'&&<RequestsPage unit={unit} role={role}/>}</div></main></div>;
+}
 
 function ClusterPage({unit}) { const [k,setK]=useState(3); const [data,setData]=useState(null); const run=()=>api(`/api/kmeans?k=${k}${unit?`&unit=${encodeURIComponent(unit)}`:''}`,{method:'POST'}).then(setData).catch(()=>setData(null)); useEffect(()=>{run()},[unit]); useEffect(()=>{if(!data?.points?.length)return; const before=data.points.map(p=>({x:p.usage,y:p.damage,text:`${p.unit} • ${p.periode}`})); const after=data.points.map(p=>({x:p.usage,y:p.damage,cluster:p.cluster,text:`${p.unit} • ${p.periode}`})); Plotly.newPlot('clusterBeforeChart',[{x:before.map(p=>p.x),y:before.map(p=>p.y),mode:'markers',type:'scatter',marker:{color:'#6b7280',size:9,opacity:.75},text:before.map(p=>p.text),hovertemplate:'%{text}<br>X: %{x}<br>Y: %{y}<extra></extra>'}],{margin:{l:45,r:20,t:15,b:45},paper_bgcolor:'transparent',plot_bgcolor:'transparent',xaxis:{title:'Usage',gridcolor:'#edf0f5'},yaxis:{title:'Breakdowns',gridcolor:'#edf0f5'},font:{family:'DM Sans'}},{responsive:true,displayModeBar:false}); Plotly.newPlot('clusterAfterChart',[{x:after.map(p=>p.x),y:after.map(p=>p.y),mode:'markers',type:'scatter',marker:{color:after.map(p=>p.cluster),colorscale:'Portland',size:10,opacity:.9},text:after.map(p=>p.text),hovertemplate:'%{text}<br>Cluster: %{marker.color}<extra></extra>'}],{margin:{l:45,r:20,t:15,b:45},paper_bgcolor:'transparent',plot_bgcolor:'transparent',xaxis:{title:'Usage',gridcolor:'#edf0f5'},yaxis:{title:'Breakdowns',gridcolor:'#edf0f5'},font:{family:'DM Sans'}},{responsive:true,displayModeBar:false})},[data]); return <><div className="page-title"><div><span>SEGMENTATION / K-MEANS</span><h1>Before &amp; After K-Means</h1></div><div className="actions"><label className="number">Cluster <input type="number" min="2" max="8" value={k} onChange={e=>setK(Math.min(8,Math.max(2,Number(e.target.value)||2)))}/></label><button className="btn primary" onClick={run}>Run</button></div></div><div className="cluster-comparison"><Card title="Before K-Means"><div id="clusterBeforeChart" style={{height:360}}/></Card><Card title="After K-Means"><div id="clusterAfterChart" style={{height:360}}/></Card></div>{data&&<div className="info-grid"><Card title="Cluster size"><div className="cluster-sizes">{data.sizes.map((n,i)=><div key={i}><span>Cluster {i+1}</span><strong>{n}</strong></div>)}</div></Card><Card title="Configuration"><dl><dt>Features</dt><dd>{data.features.join(', ')}</dd><dt>Inertia</dt><dd>{data.inertia.toFixed(2)}</dd></dl></Card></div>}</> }
 createRoot(document.getElementById('root')).render(<App/>);
