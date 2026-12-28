@@ -2,8 +2,9 @@ import unittest
 from unittest.mock import patch
 
 import pandas as pd
+from fastapi import HTTPException
 
-from backend.main import anomaly, augment_demo_data, clean_df, kmeans, model_api, summary, tfidf, trends
+from backend.main import anomaly, augment_demo_data, clean_df, ensure_writes_allowed, kmeans, model_api, summary, tfidf, trends
 
 
 class CalculationTests(unittest.TestCase):
@@ -121,6 +122,12 @@ class CalculationTests(unittest.TestCase):
         self.assertEqual(generated["unit_code"].nunique(), 12)
         self.assertEqual(generated["periode"].nunique(), 60)
         self.assertEqual(generated.groupby(["unit_code", "periode"]).size().max(), 1)
+
+    def test_public_read_only_mode_blocks_write_operations(self):
+        with patch("backend.main.READ_ONLY_API", True):
+            with self.assertRaises(HTTPException) as context:
+                ensure_writes_allowed()
+        self.assertEqual(context.exception.status_code, 403)
 
     def test_anomaly_matrix_is_not_fabricated_without_reference_labels(self):
         source = pd.DataFrame({"total_pakai": range(20), "n_kerusakan": [0, 1] * 10})

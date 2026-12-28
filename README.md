@@ -29,6 +29,13 @@ GitHub Pages only serves the static dashboard. Interactive CSV upload and server
 
 In the GitHub repository, open **Settings > Pages**, set **Source** to **GitHub Actions**, and run or wait for the deployment workflow.
 
+To connect the live Pages dashboard to FastAPI:
+1. Create a web service from this repository on Render using the included `render.yaml` blueprint. It serves the bundled synthetic demo dataset; public writes are disabled.
+2. Copy the service URL and set the repository Actions variable `FASTAPI_BASE_URL` (Settings > Secrets and variables > Actions > Variables) to that URL without a trailing slash.
+3. Run the `Deploy dashboard to GitHub Pages` workflow again. The frontend will then call FastAPI; with the variable unset it keeps using the static demo exports.
+
+The Render free service may sleep when idle. Persistent data uploads and request changes require authentication and persistent storage; they are intentionally disabled for the public API template.
+
 ## Author
 
 Ryan Ramadhani Handono - [GitHub](https://github.com/ryanramadh)

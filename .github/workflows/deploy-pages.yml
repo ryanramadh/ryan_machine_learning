@@ -40,6 +40,23 @@ jobs:
       - name: Build JavaScript bundle
         run: npx --yes esbuild static/app.js --bundle --format=esm --outfile=static/app.bundle.js --loader:.js=jsx --external:react --external:react-dom/* --external:lucide-react
 
+      - name: Configure FastAPI connection
+        env:
+          FASTAPI_BASE_URL: ${{ vars.FASTAPI_BASE_URL }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          api_url = os.environ.get("FASTAPI_BASE_URL", "").strip().rstrip("/")
+          Path("static/api-config.js").write_text(
+              f"window.API_BASE_URL = {json.dumps(api_url)};\n"
+              f"window.API_READ_ONLY = {json.dumps(bool(api_url))};\n",
+              encoding="utf-8",
+          )
+          PY
+
       - name: Add Pages marker
         run: touch static/.nojekyll
 

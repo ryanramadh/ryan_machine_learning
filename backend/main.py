@@ -30,10 +30,27 @@ DATA_PATH = DATA_DIR / "demo_dataset.csv"
 DEFAULT_DATA_PATH = ROOT / "demo_dataset.csv"
 
 app = FastAPI(title="ML Maintenance Portal", version="1.0.0")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+DEFAULT_CORS_ORIGINS = [
+    "https://ryanramadh.github.io",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", ",".join(DEFAULT_CORS_ORIGINS)).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 CURRENT_DF: Optional[pd.DataFrame] = None
 DEMO_AUGMENTATION = False
+READ_ONLY_API = os.getenv("READ_ONLY_API", "false").strip().lower() in {"1", "true", "yes"}
 
 
 def load_default():
@@ -302,6 +319,11 @@ def safe_float(value, default=0.0):
         return default
 
 
+def ensure_writes_allowed():
+    if READ_ONLY_API:
+        raise HTTPException(403, "This public API is read-only")
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
@@ -309,6 +331,7 @@ def health():
 
 @app.post("/api/upload")
 async def upload(file: UploadFile = File(...)):
+    ensure_writes_allowed()
     global CURRENT_DF
     if not file.filename.lower().endswith(".csv"):
         raise HTTPException(400, "Only CSV files are supported")
@@ -531,6 +554,7 @@ def list_requests():
 
 @app.post("/api/requests")
 def create_request(payload: dict):
+    ensure_writes_allowed()
     title = str(payload.get("title", "")).strip()
     description = str(payload.get("description", "")).strip()
     requester = str(payload.get("requester", "User")).strip() or "User"
@@ -557,6 +581,7 @@ def create_request(payload: dict):
 
 @app.patch("/api/requests/{request_id}/status")
 def update_request_status(request_id: int, payload: dict):
+    ensure_writes_allowed()
     status = str(payload.get("status", "")).strip()
     status_aliases = {"Baru": "New", "Diproses": "In progress", "Selesai": "Completed", "New": "New", "In progress": "In progress", "Completed": "Completed"}
     status = status_aliases.get(status)
