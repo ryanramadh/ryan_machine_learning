@@ -124,21 +124,21 @@ function DataPage({unit}) {
 
 function DataSheetPage() {
  const columns=[
-  ['unit_code','Wajib','Kode unik unit/aset, contoh ALAT-001.'],
-  ['periode','Opsional','Periode data dalam format YYYY-MM-01.'],
-  ['total_pakai','Wajib','Total pemakaian unit pada periode tersebut.'],
-  ['n_kerusakan','Wajib','Jumlah kerusakan pada periode tersebut.'],
-  ['rata2_pakai_harian','Opsional','Rata-rata pemakaian harian.'],
-  ['std_pakai_harian','Opsional','Standar deviasi pemakaian harian.'],
-  ['n_hari_tercatat','Opsional','Jumlah hari dengan data pemakaian.'],
-  ['n_hari_off','Opsional','Jumlah hari unit tidak beroperasi.'],
-  ['total_ritase','Opsional','Total ritase pada periode tersebut.'],
-  ['total_tonase','Opsional','Total tonase pada periode tersebut.'],
-  ['pct_hari_off','Opsional','Persentase hari off, misalnya 0.10 untuk 10%.'],
-  ['riwayat_kerusakan_3bln','Opsional','Riwayat jumlah kerusakan tiga bulan sebelumnya.'],
-  ['deskripsi','Opsional','Deskripsi atau catatan kerusakan.']
+  ['unit_code','Required','Unique unit/asset code, for example ALAT-001.'],
+  ['periode','Optional','Data period in YYYY-MM-01 format.'],
+  ['total_pakai','Required','Total unit usage for the period.'],
+  ['n_kerusakan','Required','Number of breakdowns during the period.'],
+  ['rata2_pakai_harian','Optional','Average daily usage.'],
+  ['std_pakai_harian','Optional','Standard deviation of daily usage.'],
+  ['n_hari_tercatat','Optional','Number of days with usage data.'],
+  ['n_hari_off','Optional','Number of days the unit was offline.'],
+  ['total_ritase','Optional','Total trips during the period.'],
+  ['total_tonase','Optional','Total tonnage during the period.'],
+  ['pct_hari_off','Optional','Offline-day percentage, for example 0.10 for 10%.'],
+  ['riwayat_kerusakan_3bln','Optional','Breakdown history for the previous three months.'],
+  ['deskripsi','Optional','Breakdown description or notes.']
  ];
- return <><div className="page-title"><div><span>DATA PREPARATION</span><h1>Data Sheet</h1><p className="page-subtitle">Siapkan data dengan template yang sesuai sebelum mengunggahnya untuk perhitungan.</p></div><div className="actions"><a className="btn primary" href="./data-sheet-template.csv" download><Download size={16}/> Download template CSV</a></div></div><div className="info-grid data-sheet-intro"><Card title="Cara menggunakan template"><ol className="data-sheet-steps"><li>Download template CSV.</li><li>Isi satu baris untuk setiap unit dan periode.</li><li>Jangan mengubah nama kolom pada baris pertama.</li><li>Simpan sebagai CSV UTF-8, lalu upload melalui menu Data.</li></ol></Card><Card title="Kolom wajib"><p className="data-sheet-copy">Perhitungan dapat dimulai dengan tiga kolom berikut:</p><div className="required-columns"><code>unit_code</code><code>total_pakai</code><code>n_kerusakan</code></div><p className="data-sheet-copy">Kolom lain membantu analisis tren, anomali, TF-IDF, dan pemodelan prediksi.</p></Card></div><Card title="Struktur data yang didukung" className="table-card"><div className="table-wrap"><table><thead><tr><th>Nama kolom</th><th>Status</th><th>Keterangan</th></tr></thead><tbody>{columns.map(([name,status,description])=><tr key={name}><td><code>{name}</code></td><td><span className={`status-pill ${status==='Wajib'?'baru':'process'}`}>{status}</span></td><td>{description}</td></tr>)}</tbody></table></div></Card><div className="notice">Gunakan data publik atau data yang sudah dianonimkan. Jangan memasukkan password, token, atau informasi operasional yang tidak boleh dibagikan.</div></>
+ return <><div className="page-title"><div><span>DATA PREPARATION</span><h1>Data Sheet</h1><p className="page-subtitle">Prepare your data with the correct template before uploading it for analysis.</p></div><div className="actions"><a className="btn primary" href="./data-sheet-template.csv" download><Download size={16}/> Download CSV template</a></div></div><div className="info-grid data-sheet-intro"><Card title="How to use the template"><ol className="data-sheet-steps"><li>Download the CSV template.</li><li>Enter one row for each unit and period.</li><li>Do not change the column names in the first row.</li><li>Save the file as UTF-8 CSV, then upload it through the Data menu.</li></ol></Card><Card title="Required columns"><p className="data-sheet-copy">Calculations can start with these three columns:</p><div className="required-columns"><code>unit_code</code><code>total_pakai</code><code>n_kerusakan</code></div><p className="data-sheet-copy">Other columns support trend analysis, anomaly detection, TF-IDF, and predictive modeling.</p></Card></div><Card title="Supported data structure" className="table-card"><div className="table-wrap"><table><thead><tr><th>Column name</th><th>Status</th><th>Description</th></tr></thead><tbody>{columns.map(([name,status,description])=><tr key={name}><td><code>{name}</code></td><td><span className={`status-pill ${status==='Required'?'baru':'process'}`}>{status}</span></td><td>{description}</td></tr>)}</tbody></table></div></Card><div className="notice">Use public or anonymized data. Do not include passwords, tokens, or operational information that should not be shared.</div></>
 }
 
 function ClusterPageLegacy({unit}) { const [k,setK]=useState(3); const [data,setData]=useState(null); const run=()=>api(`/api/kmeans?k=${k}${unit?`&unit=${encodeURIComponent(unit)}`:''}`, {method:'POST'}).catch(()=>null).then(setData);useEffect(()=>{run()},[unit]);useEffect(()=>{if(data?.points?.length){Plotly.newPlot('clusterChart',[{x:data.points.map(p=>p.usage),y:data.points.map(p=>p.damage),mode:'markers',type:'scatter',marker:{color:data.points.map(p=>p.cluster),colorscale:'Portland',size:9,opacity:.82},text:data.points.map(p=>`${p.unit} • ${p.periode}`),hovertemplate:'%{text}<br>Usage: %{x}<br>Breakdowns: %{y}<extra></extra>'}],{margin:{l:45,r:20,t:15,b:45},paper_bgcolor:'transparent',plot_bgcolor:'transparent',xaxis:{title:'Usage',gridcolor:'#edf0f5'},yaxis:{title:'Breakdown count',gridcolor:'#edf0f5'},font:{family:'DM Sans'}},{responsive:true,displayModeBar:false})}},[data]);return <><div className="page-title"><div><span>SEGMENTATION</span><h1>K-Means clustering</h1></div><div className="actions"><label className="number">Cluster <input type="number" min="2" max="8" value={k} onChange={e=>setK(+e.target.value)}/></label><button className="btn primary" onClick={run}>Run</button></div></div><Card title="Cluster distribution"><div id="clusterChart" style={{height:390}}/></Card>{data&&<div className="info-grid"><Card title="Cluster size"><div className="cluster-sizes">{data.sizes.map((n,i)=><div key={i}><span>Cluster {i+1}</span><strong>{n}</strong></div>)}</div></Card><Card title="Configuration"><dl><dt>Features</dt><dd>{data.features.join(', ')}</dd><dt>Inertia</dt><dd>{data.inertia.toFixed(2)}</dd></dl></Card></div>}</> }
