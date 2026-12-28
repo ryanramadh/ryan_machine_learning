@@ -57,19 +57,51 @@ def load_default():
     return CURRENT_DF
 
 
+def period_month_keys(periods: pd.Series):
+    labels = periods.astype("string").str.slice(0, 7)
+    valid = labels.str.fullmatch(r"\d{4}-(0[1-9]|1[0-2])").fillna(False)
+    year = pd.to_numeric(labels.str.slice(0, 4), errors="coerce")
+    month = pd.to_numeric(labels.str.slice(5, 7), errors="coerce")
+    month_order = (year * 12 + month - 1).where(valid)
+    return labels.where(valid), month_order
+
+
 def clean_df(df: pd.DataFrame):
-    df = df.copy(deep=True)
+    df = df.copy(deep=True).reset_index(drop=True)
     df.columns = [str(c).strip() for c in df.columns]
     df.loc[:, "is_imputed"] = 0
     if "periode" in df:
-        # Keep ISO dates as strings. Converting to pandas datetime can crash
-        # on some Python 3.14/Pandas binary combinations, while the portal
-        # only needs sorting, grouping, and displaying the period label.
         df.loc[:, "periode"] = df["periode"].astype("string").str.slice(0, 10)
-    if "n_kerusakan_bulan_depan" not in df and "n_kerusakan" in df:
-        df["n_kerusakan_bulan_depan"] = df.groupby("unit_code")["n_kerusakan"].shift(-1)
+    if "n_kerusakan_bulan_depan" not in df and {"unit_code", "periode", "n_kerusakan"}.issubset(df.columns):
+        period_month, month_order = period_month_keys(df["periode"])
+        monthly_damage = pd.DataFrame({
+            "unit_code": df["unit_code"],
+            "month_order": month_order,
+            "damage": pd.to_numeric(df["n_kerusakan"], errors="coerce"),
+        }).dropna(subset=["month_order"])
+        monthly_damage = monthly_damage.groupby(
+            ["unit_code", "month_order"], as_index=False, dropna=False
+        ).agg(damage=("damage", lambda values: values.sum(min_count=1))).sort_values(["unit_code", "month_order"], kind="stable")
+        next_damage = monthly_damage.groupby("unit_code", dropna=False)["damage"].shift(-1)
+        next_month_order = monthly_damage.groupby("unit_code", dropna=False)["month_order"].shift(-1)
+        monthly_damage.loc[:, "next_damage"] = next_damage.where(
+            next_month_order.eq(monthly_damage["month_order"] + 1)
+        )
+        row_keys = pd.DataFrame({
+            "row_order": df.index,
+            "unit_code": df["unit_code"],
+            "month_order": month_order,
+        })
+        aligned = row_keys.merge(
+            monthly_damage[["unit_code", "month_order", "next_damage"]],
+            on=["unit_code", "month_order"],
+            how="left",
+            sort=False,
+        ).sort_values("row_order")
+        df.loc[:, "n_kerusakan_bulan_depan"] = aligned["next_damage"].to_numpy()
     if "target_breakdown_next_month" not in df and "n_kerusakan_bulan_depan" in df:
-        df["target_breakdown_next_month"] = (pd.to_numeric(df["n_kerusakan_bulan_depan"], errors="coerce").fillna(0) > 0).astype(int)
+        future_damage = pd.to_numeric(df["n_kerusakan_bulan_depan"], errors="coerce")
+        df.loc[:, "target_breakdown_next_month"] = future_damage.gt(0).where(future_damage.notna()).astype("Float64")
     numeric_columns = {
         "tahun", "bulan", "is_synthetic", "is_imputed", "is_anomaly",
         "total_pakai", "rata2_pakai_harian", "std_pakai_harian",
@@ -80,11 +112,11 @@ def clean_df(df: pd.DataFrame):
     }
     for col in df.columns:
         if col in numeric_columns or col in df.select_dtypes(include=["number"]):
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+            df.loc[:, col] = pd.to_numeric(df[col], errors="coerce")
     # Impute only analytical numeric fields; keep text blanks empty so they do
     # not create artificial TF-IDF terms.
-    impute_zero = {"n_kerusakan", "n_kerusakan_bulan_depan", "target_breakdown_next_month"}
-    for col in ["total_pakai", "rata2_pakai_harian", "std_pakai_harian", "n_hari_tercatat", "n_hari_off", "total_ritase", "total_tonase", "pct_hari_off", "n_kerusakan", "n_kerusakan_bulan_depan", "riwayat_kerusakan_3bln", "target_breakdown_next_month"]:
+    impute_zero = {"n_kerusakan"}
+    for col in ["total_pakai", "rata2_pakai_harian", "std_pakai_harian", "n_hari_tercatat", "n_hari_off", "total_ritase", "total_tonase", "pct_hari_off", "n_kerusakan", "riwayat_kerusakan_3bln"]:
         if col not in df:
             continue
         values = pd.to_numeric(df[col], errors="coerce")
@@ -126,8 +158,15 @@ def augment_demo_data(df: pd.DataFrame):
         month += 1
         if month == 13:
             year, month = year + 1, 1
-    synthetic.loc[:, "unit_code"] = [units[i % len(units)] for i in range(rows)]
-    synthetic.loc[:, "periode"] = [periods[i % len(periods)] for i in range(rows)]
+    rows_per_period = rows // len(periods)
+    row_periods = [periods[i // rows_per_period] for i in range(rows)]
+    row_units = [
+        units[(period_index * rows_per_period + offset) % len(units)]
+        for period_index in range(len(periods))
+        for offset in range(rows_per_period)
+    ]
+    synthetic.loc[:, "unit_code"] = row_units
+    synthetic.loc[:, "periode"] = row_periods
     synthetic.loc[:, "tahun"] = synthetic["periode"].str[:4].astype(int)
     synthetic.loc[:, "bulan"] = synthetic["periode"].str[5:7].astype(int)
     synthetic.loc[:, "n_hari_off"] = rng.integers(0, 8, rows)
@@ -147,13 +186,19 @@ def augment_demo_data(df: pd.DataFrame):
         + 0.16 * synthetic["std_pakai_harian"]
         + rng.normal(0, 1.15, rows)
     )
+    risk = np.asarray(risk, dtype=float)
     probability = 1 / (1 + np.exp(-risk + 0.15))
     positive = (rng.random(rows) < probability).astype(int)
     flip = rng.random(rows) < 0.16
     positive[flip] = 1 - positive[flip]
     synthetic.loc[:, "target_breakdown_next_month"] = positive
     synthetic.loc[:, "n_kerusakan_bulan_depan"] = positive
-    synthetic.loc[:, "n_kerusakan"] = np.where(positive == 1, rng.integers(0, 4, rows), rng.integers(0, 2, rows))
+    damage_rng = np.random.default_rng(2027)
+    synthetic.loc[:, "n_kerusakan"] = np.where(
+        damage_rng.random(rows) < 0.35,
+        damage_rng.integers(1, 4, rows),
+        0,
+    )
 
     anomaly = (rng.random(rows) < (0.06 + 0.09 * probability)).astype(int)
     synthetic.loc[:, "is_anomaly"] = anomaly
@@ -186,7 +231,7 @@ def augment_demo_data(df: pd.DataFrame):
     ])
     descriptions = np.empty(rows, dtype=object)
     for i in range(rows):
-        descriptions[i] = rng.choice(positive_descriptions) if positive[i] else rng.choice(normal_descriptions)
+        descriptions[i] = rng.choice(positive_descriptions) if synthetic["n_kerusakan"].iloc[i] else rng.choice(normal_descriptions)
     synthetic.loc[:, "deskripsi_gabungan"] = descriptions
     if "deskripsi" in synthetic:
         synthetic.loc[:, "deskripsi"] = synthetic["deskripsi_gabungan"]
@@ -243,6 +288,12 @@ def numeric_matrix(df: pd.DataFrame, features):
     return StandardScaler().fit_transform(SimpleImputer(strategy="median").fit_transform(values))
 
 
+def numeric_series(df: pd.DataFrame, column: str, default=0):
+    if column not in df:
+        return pd.Series(default, index=df.index, dtype="float64")
+    return pd.to_numeric(df[column], errors="coerce")
+
+
 def safe_float(value, default=0.0):
     try:
         value = float(value)
@@ -277,21 +328,27 @@ async def upload(file: UploadFile = File(...)):
 
 
 @app.get("/api/summary")
-def summary():
+def summary(unit: Optional[str] = None):
     df = clean_df(load_default())
+    if unit and "unit_code" in df:
+        df = df[df["unit_code"].astype(str) == unit]
     if df.empty:
-        return {"rows": 0, "units": 0, "periods": 0, "breakdown_rows": 0, "anomaly_rows": 0, "breakdown_rate": 0, "units_list": [], "period_list": [], "synthetic_rows": 0, "imputed_rows": 0}
+        return {"rows": 0, "units": 0, "periods": 0, "breakdown_rows": 0, "anomaly_rows": 0, "breakdown_rate": 0, "scored_rows": 0, "units_list": [], "period_list": [], "synthetic_rows": 0, "imputed_rows": 0}
+    target_values = numeric_series(df, "target_breakdown_next_month")
+    target_values = target_values[target_values.isin([0, 1])]
+    periods = period_month_keys(df["periode"])[0].dropna() if "periode" in df else pd.Series(dtype="string")
     return {
         "rows": len(df),
         "units": int(df["unit_code"].nunique()) if "unit_code" in df else 0,
-        "periods": int(df["periode"].nunique()) if "periode" in df else 0,
-        "breakdown_rows": int(pd.to_numeric(df.get("n_kerusakan", 0), errors="coerce").fillna(0).gt(0).sum()),
-        "anomaly_rows": int(pd.to_numeric(df.get("is_anomaly", 0), errors="coerce").fillna(0).eq(1).sum()),
-        "breakdown_rate": safe_float(pd.to_numeric(df.get("target_breakdown_next_month", 0), errors="coerce").fillna(0).mean()),
-        "synthetic_rows": int(pd.to_numeric(df.get("is_synthetic", 0), errors="coerce").fillna(0).eq(1).sum()),
-        "imputed_rows": int(pd.to_numeric(df.get("is_imputed", 0), errors="coerce").fillna(0).eq(1).sum()),
+        "periods": int(periods.nunique()),
+        "breakdown_rows": int(numeric_series(df, "n_kerusakan").fillna(0).gt(0).sum()),
+        "anomaly_rows": int(numeric_series(df, "is_anomaly").fillna(0).eq(1).sum()),
+        "breakdown_rate": safe_float(target_values.mean()) if not target_values.empty else 0.0,
+        "scored_rows": int(len(target_values)),
+        "synthetic_rows": int(numeric_series(df, "is_synthetic").fillna(0).eq(1).sum()),
+        "imputed_rows": int(numeric_series(df, "is_imputed").fillna(0).eq(1).sum()),
         "units_list": sorted(df["unit_code"].dropna().astype(str).unique().tolist()) if "unit_code" in df else [],
-        "period_list": sorted(df["periode"].dropna().astype(str).str.slice(0, 7).unique().tolist()) if "periode" in df else [],
+        "period_list": sorted(periods.unique().tolist()),
     }
 
 
@@ -311,12 +368,18 @@ def trends(unit: Optional[str] = None):
         df = df[df["unit_code"].astype(str) == unit]
     if df.empty or "periode" not in df:
         return {"labels": [], "usage": [], "damage": [], "anomalies": []}
-    grouped = df.groupby("periode", as_index=False).agg(
-        usage=("total_pakai", "sum") if "total_pakai" in df else ("periode", "count"),
-        damage=("n_kerusakan", "sum") if "n_kerusakan" in df else ("periode", "count"),
-        anomalies=("is_anomaly", "sum") if "is_anomaly" in df else ("periode", "count"),
-    ).sort_values("periode")
-    return {"labels": grouped["periode"].astype(str).str.slice(0, 7).tolist(), "usage": grouped["usage"].fillna(0).tolist(), "damage": grouped["damage"].fillna(0).tolist(), "anomalies": grouped["anomalies"].fillna(0).tolist()}
+    monthly = df.assign(
+        period_month=period_month_keys(df["periode"])[0],
+        usage_value=numeric_series(df, "total_pakai"),
+        damage_value=numeric_series(df, "n_kerusakan"),
+        anomaly_value=numeric_series(df, "is_anomaly"),
+    ).dropna(subset=["period_month"])
+    grouped = monthly.groupby("period_month", as_index=False, sort=True).agg(
+        usage=("usage_value", "sum"),
+        damage=("damage_value", "sum"),
+        anomalies=("anomaly_value", "sum"),
+    )
+    return {"labels": grouped["period_month"].tolist(), "usage": grouped["usage"].fillna(0).tolist(), "damage": grouped["damage"].fillna(0).tolist(), "anomalies": grouped["anomalies"].fillna(0).tolist()}
 
 
 @app.post("/api/kmeans")
@@ -330,26 +393,15 @@ def kmeans(k: int = Query(3, ge=2, le=8), unit: Optional[str] = None):
     X = numeric_matrix(df, features)
     model = KMeans(n_clusters=k, random_state=42, n_init=10)
     labels = model.fit_predict(X)
-    rng = np.random.default_rng(42)
-    columns = int(np.ceil(np.sqrt(k)))
-    rows_count = int(np.ceil(k / columns))
-    centers = [
-        (
-            15 + (i % columns) * (70 / max(columns - 1, 1)),
-            15 + (i // columns) * (70 / max(rows_count - 1, 1)),
-        )
-        for i in range(k)
-    ]
     points = []
     for i, row in df.reset_index(drop=True).iterrows():
-        cx, cy = centers[int(labels[i])]
-        points.append({"unit": str(row.get("unit_code", "")), "periode": str(row.get("periode"))[:10], "cluster": int(labels[i]), "usage": safe_float(row.get("total_pakai")), "damage": safe_float(row.get("n_kerusakan")), "plot_x": safe_float(cx + rng.normal(0, 6)), "plot_y": safe_float(cy + rng.normal(0, 6))})
+        points.append({"unit": str(row.get("unit_code", "")), "periode": str(row.get("periode"))[:10], "cluster": int(labels[i]), "usage": safe_float(row.get("total_pakai")), "damage": safe_float(row.get("n_kerusakan"))})
     sizes = np.bincount(labels, minlength=k).tolist()
     return {"features": features, "points": points, "sizes": sizes, "inertia": safe_float(model.inertia_), "k": k}
 
 
 @app.post("/api/anomaly")
-def anomaly(contamination: float = 0.08, unit: Optional[str] = None):
+def anomaly(contamination: float = Query(0.08, gt=0, le=0.5), unit: Optional[str] = None):
     df = clean_df(load_default())
     if unit:
         df = df[df["unit_code"].astype(str) == unit]
@@ -365,15 +417,18 @@ def anomaly(contamination: float = 0.08, unit: Optional[str] = None):
         if pred[i] == -1:
             rows.append({"unit": str(row.get("unit_code", "")), "periode": str(row.get("periode"))[:10], "usage": safe_float(row.get("total_pakai")), "damage": safe_float(row.get("n_kerusakan")), "score": safe_float(score[i])})
     rows.sort(key=lambda x: x["score"], reverse=True)
-    actual = pd.to_numeric(df.get("is_anomaly", pd.Series(0, index=df.index)), errors="coerce").fillna(0).astype(int)
+    actual = numeric_series(df, "is_anomaly")
+    valid_actual = actual.isin([0, 1])
     predicted = (pred == -1).astype(int)
-    matrix = confusion_matrix(actual, predicted, labels=[0, 1]).tolist()
+    matrix = confusion_matrix(actual[valid_actual].astype(int), predicted[valid_actual], labels=[0, 1]).tolist() if valid_actual.any() and "is_anomaly" in df else None
     return {"features": features, "count": len(rows), "rows": rows[:100], "confusion_matrix": matrix, "matrix_reference": "is_anomaly column in the dataset"}
 
 
 @app.post("/api/tfidf")
-def tfidf(top_n: int = 20):
+def tfidf(top_n: int = 20, unit: Optional[str] = None):
     df = clean_df(load_default())
+    if unit and "unit_code" in df:
+        df = df[df["unit_code"].astype(str) == unit]
     text_col = next((c for c in ["deskripsi_gabungan", "deskripsi"] if c in df), None)
     if not text_col:
         raise HTTPException(400, "Neither deskripsi_gabungan nor deskripsi column was found")
@@ -390,8 +445,10 @@ def tfidf(top_n: int = 20):
 
 
 @app.post("/api/model")
-def model_api():
+def model_api(unit: Optional[str] = None):
     df = clean_df(load_default())
+    if unit and "unit_code" in df:
+        df = df[df["unit_code"].astype(str) == unit]
     target = "target_breakdown_next_month"
     if target not in df:
         raise HTTPException(400, "target_breakdown_next_month column was not found")
@@ -400,21 +457,48 @@ def model_api():
     exclude.update(c for c in df.columns if c.startswith("tfidf_"))
     numeric = [c for c in df.select_dtypes(include=["number", "bool"]).columns if c not in exclude]
     X = df[numeric].apply(pd.to_numeric, errors="coerce")
-    y = pd.to_numeric(df[target], errors="coerce").fillna(0).astype(int)
-    usable = y.notna()
-    X, y = X[usable], y[usable]
+    numeric = [column for column in numeric if X[column].notna().any()]
+    X = X[numeric]
+    target_values = numeric_series(df, target)
+    usable = target_values.isin([0, 1])
+    X, y = X.loc[usable], target_values.loc[usable].astype(int)
+    if not numeric:
+        raise HTTPException(400, "No usable numeric features were found for modeling")
     if y.nunique() < 2 or len(y) < 20:
         raise HTTPException(400, "Target or dataset size is insufficient for modeling")
-    stratify = y if y.value_counts().min() >= 2 else None
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42, stratify=stratify)
+    split_method = "stratified_random"
+    if "periode" in df:
+        month_values = period_month_keys(df.loc[y.index, "periode"])[1]
+        valid_months = month_values.dropna().sort_values().unique()
+    else:
+        month_values = pd.Series(float("nan"), index=y.index, dtype="float64")
+        valid_months = []
+
+    if len(valid_months) >= 4:
+        dated_rows = month_values.notna()
+        X, y = X.loc[dated_rows], y.loc[dated_rows]
+        month_values = month_values.loc[dated_rows]
+        test_start = valid_months[max(1, int(len(valid_months) * 0.75))]
+        train_mask = month_values.lt(test_start)
+        test_mask = month_values.ge(test_start)
+        X_train, X_test = X.loc[train_mask], X.loc[test_mask]
+        y_train, y_test = y.loc[train_mask], y.loc[test_mask]
+        split_method = "chronological_holdout"
+    else:
+        stratify = y if y.value_counts().min() >= 2 else None
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=0.25, random_state=42, stratify=stratify
+        )
+    if y_train.nunique() < 2 or y_test.empty:
+        raise HTTPException(400, "Insufficient class coverage for a reliable model evaluation")
     results = {}
-    for name, estimator in [("Random Forest", Pipeline([("imputer", SimpleImputer(strategy="median")), ("model", RandomForestClassifier(n_estimators=300, random_state=42, class_weight="balanced", n_jobs=-1))])), ("Logistic Regression", Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler()), ("model", LogisticRegression(max_iter=2000, class_weight="balanced"))]))]:
+    for name, estimator in [("Random Forest", Pipeline([("imputer", SimpleImputer(strategy="median")), ("model", RandomForestClassifier(n_estimators=300, random_state=42, class_weight="balanced", n_jobs=1))])), ("Logistic Regression", Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler()), ("model", LogisticRegression(max_iter=2000, class_weight="balanced"))]))]:
         estimator.fit(X_train, y_train)
         pred = estimator.predict(X_test)
         proba = estimator.predict_proba(X_test)[:, 1] if hasattr(estimator, "predict_proba") else pred
         matrix = confusion_matrix(y_test, pred, labels=[0, 1]).tolist()
-        results[name] = {"accuracy": safe_float(accuracy_score(y_test, pred)), "precision": safe_float(precision_score(y_test, pred, zero_division=0)), "recall": safe_float(recall_score(y_test, pred, zero_division=0)), "f1": safe_float(f1_score(y_test, pred, zero_division=0)), "roc_auc": safe_float(roc_auc_score(y_test, proba)) if len(np.unique(y_test)) > 1 else 0.5, "confusion_matrix": matrix}
-    return {"features": numeric, "rows": len(df), "target": target, "metrics": results}
+        results[name] = {"accuracy": safe_float(accuracy_score(y_test, pred)), "precision": safe_float(precision_score(y_test, pred, zero_division=0)), "recall": safe_float(recall_score(y_test, pred, zero_division=0)), "f1": safe_float(f1_score(y_test, pred, zero_division=0)), "roc_auc": safe_float(roc_auc_score(y_test, proba)) if y_test.nunique() > 1 else None, "confusion_matrix": matrix}
+    return {"features": numeric, "rows": len(y), "excluded_rows": len(df) - len(y), "target": target, "split_method": split_method, "train_rows": len(y_train), "test_rows": len(y_test), "metrics": results}
 
 
 REQUESTS_PATH = DATA_DIR / "requests.json"

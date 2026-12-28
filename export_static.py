@@ -89,18 +89,26 @@ def generate_demo_dataset():
         "Fluid level checked and refilled",
         "Alignment check passed",
     ])
+    damage_rng = np.random.default_rng(2027)
+    n_kerusakan = np.where(damage_rng.random(rows) < 0.35, damage_rng.integers(1, 4, rows), 0)
     descriptions = np.array([
-        rng.choice(positive_descriptions) if target[i] else rng.choice(normal_descriptions)
+        rng.choice(positive_descriptions) if n_kerusakan[i] else rng.choice(normal_descriptions)
         for i in range(rows)
     ])
-    n_kerusakan = np.where(target == 1, rng.integers(0, 4, rows), rng.integers(0, 2, rows))
     anomaly = (rng.random(rows) < (0.06 + 0.09 * probability)).astype(int)
 
+    rows_per_period = rows // len(periods)
+    row_periods = [periods[i // rows_per_period] for i in range(rows)]
+    row_units = [
+        units[(period_index * rows_per_period + offset) % len(units)]
+        for period_index in range(len(periods))
+        for offset in range(rows_per_period)
+    ]
     df = pd.DataFrame({
-        "unit_code": [units[i % len(units)] for i in range(rows)],
-        "periode": [periods[i % len(periods)] for i in range(rows)],
-        "tahun": [int(p[:4]) for p in periods] * 10,
-        "bulan": [int(p[5:7]) for p in periods] * 10,
+        "unit_code": row_units,
+        "periode": row_periods,
+        "tahun": [int(period[:4]) for period in row_periods],
+        "bulan": [int(period[5:7]) for period in row_periods],
         "total_pakai": total_pakai,
         "rata2_pakai_harian": rata2_pakai_harian,
         "std_pakai_harian": std_pakai_harian,
@@ -131,6 +139,7 @@ def main():
 
     write_json("summary.json", summary())
     write_json("trends.json", trends())
+    write_json("kmeans.json", kmeans(k=3))
     for cluster_count in range(2, 9):
         write_json(f"kmeans-{cluster_count}.json", kmeans(k=cluster_count))
     write_json("anomaly.json", anomaly(contamination=0.08))
@@ -138,6 +147,18 @@ def main():
     write_json("model.json", model_api())
 
     df = clean_df(load_default())
+    if "unit_code" in df:
+        for unit in sorted(df["unit_code"].dropna().astype(str).unique()):
+            write_json(f"summary-{unit}.json", summary(unit=unit))
+            write_json(f"trends-{unit}.json", trends(unit=unit))
+            write_json(f"model-{unit}.json", model_api(unit=unit))
+            write_json(f"anomaly-{unit}.json", anomaly(contamination=0.08, unit=unit))
+            write_json(f"tfidf-{unit}.json", tfidf(top_n=20, unit=unit))
+            for cluster_count in range(2, 9):
+                write_json(
+                    f"kmeans-{cluster_count}-{unit}.json",
+                    kmeans(k=cluster_count, unit=unit),
+                )
     if "unit_code" in df:
         df = df.drop(columns=[c for c in df.columns if c.startswith("tfidf_")], errors="ignore")
     write_json("data.json", json.loads(df.head(1000).to_json(orient="records", date_format="iso")))
